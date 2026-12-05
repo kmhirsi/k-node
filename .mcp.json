@@ -2,9 +2,7 @@
   "mcpServers": {
     "cocoindex-code": {
       "command": "ccc",
-      "args": [
-        "mcp"
-      ]
+      "args": ["mcp"]
     }
   }
 }

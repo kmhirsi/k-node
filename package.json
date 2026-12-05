@@ -1,19 +1,40 @@
 {
   "name": "k-node",
-  "version": "1.0.0",
-  "description": "Personal welcome page, interactive project hub, and CV site for k-node.ch",
-  "main": "index.js",
-  "scripts": {
-    "test": "echo \"Error: no test specified\" && exit 1",
-    "health": "delamain health",
-    "webui": "delamain webui"
-  },
-  "keywords": [],
-  "author": "",
-  "license": "ISC",
+  "version": "0.1.0",
+  "description": "Personal welcome page, interactive 3D node topology, TCG booster project deck, and CV site for k-node.ch",
+  "private": true,
   "type": "module",
-  "private": "true",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "check": "delamain check",
+    "fix": "delamain check --fix",
+    "check:format": "prettier --check .",
+    "check:lint": "oxlint --deny-warnings src vite.config.ts vitest.config.ts",
+    "check:types": "tsc --noEmit",
+    "check:dead": "knip",
+    "fix:format": "prettier --write .",
+    "health": "delamain health",
+    "webui": "delamain webui",
+    "prepare": "node -e \"const fs=require('node:fs'),cp=require('node:child_process');if(fs.existsSync('.git')){try{require.resolve('lefthook/package.json')}catch{process.exit(0)}process.exit(cp.spawnSync('lefthook',['install'],{stdio:'inherit',shell:true}).status??0)}\""
+  },
   "devDependencies": {
-    "delamain": "github:kmhirsi/delamain"
+    "@tailwindcss/vite": "^4.3.5",
+    "@types/node": "^26.6.11",
+    "delamain": "github:kmhirsi/delamain",
+    "jsdom": "^31.0.1",
+    "knip": "^6.51.1",
+    "lefthook": "^2.3.1",
+    "oxlint": "^1.96.0",
+    "prettier": "^3.10.2",
+    "tailwindcss": "^4.3.5",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
   }
 }

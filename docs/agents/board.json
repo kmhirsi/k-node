@@ -1,0 +1,40 @@
+{
+  "owner": "kmhirsi",
+  "number": 6,
+  "repo": "kmhirsi/k-node",
+  "projectId": "PVT_kwHOA2XHg84But0I",
+  "fields": {
+    "status": {
+      "id": "PVTSSF_lAHOA2XHg84But0Izhsw8jQ",
+      "options": {
+        "Backlog": "436bbe6b",
+        "Ready": "e8882d57",
+        "In progress": "af3b0ae3",
+        "In review": "6099b865",
+        "Done": "d7927db8"
+      }
+    },
+    "planned": {
+      "id": "PVTSSF_lAHOA2XHg84But0Izhsw8ng",
+      "options": {
+        "Opus": "e06f6ad5",
+        "Sonnet": "373ecd30",
+        "Haiku": "27a08bc5",
+        "Human": "4ef69586",
+        "Parent": "eab70177"
+      }
+    },
+    "rounds": {
+      "id": "PVTF_lAHOA2XHg84But0Izhsw8nk"
+    },
+    "cost": {
+      "id": "PVTF_lAHOA2XHg84But0Izhsw8no"
+    }
+  },
+  "swarm": {
+    "slots": 2,
+    "testFile": "(^|/)(test_[^/]+|[^/]+_test)\\.\\w+$|\\.(test|spec)\\.\\w+$",
+    "checks": ["npm run check", "npm test", "npm run build"],
+    "install": "npm ci"
+  }
+}
