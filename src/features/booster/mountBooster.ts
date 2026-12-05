@@ -102,45 +102,45 @@ export function mountBooster(
 
     <div class="relative">
       <div data-stage class="relative w-full h-[460px] sm:h-[560px] lg:h-[640px] 2xl:h-[740px] select-none">
-        <canvas data-pack-canvas class="absolute z-0 -top-12 -bottom-12 sm:-top-28 sm:-bottom-28 lg:-top-48 lg:-bottom-48 left-1/2 -translate-x-1/2 w-[100vw] max-w-none block touch-pan-y"></canvas>
+        <canvas data-pack-canvas class="absolute z-0 inset-0 w-full h-full lg:inset-auto lg:-top-36 lg:h-[calc(100%+18rem)] lg:left-1/2 lg:-translate-x-1/2 lg:w-[100vw] max-w-none block touch-pan-y"></canvas>
 
-        <div data-pack-hint class="absolute z-10 inset-x-0 -bottom-4 sm:-bottom-5 flex flex-col items-center gap-3 pointer-events-none">
-          <div class="w-52 h-[2px] bg-[#232c30] overflow-hidden rounded-full" aria-hidden="true">
+        <div data-pack-hint class="absolute z-10 inset-x-0 bottom-1 sm:-bottom-4 flex flex-col items-center gap-2.5 pointer-events-none">
+          <div class="w-48 sm:w-52 h-[2px] bg-[#232c30] overflow-hidden rounded-full" aria-hidden="true">
             <div data-tear-meter class="h-full w-0 bg-[#2dd4bf] transition-[width] duration-75"></div>
           </div>
-          <div class="flex flex-wrap items-center justify-center gap-2 sm:gap-3 font-mono text-xs text-[#85939a] text-center">
+          <div class="flex flex-wrap items-center justify-center gap-x-2.5 gap-y-1 font-mono text-xs text-[#85939a] text-center px-2">
             <span class="hidden sm:inline">Drag across the top seal to tear · Move to tilt</span>
-            <span class="sm:hidden">Swipe across the seal or tap to rip</span>
+            <span class="sm:hidden">Swipe seal or tap to open</span>
             <span class="text-[#232c30]">·</span>
             <button type="button" data-tear-zone class="pointer-events-auto text-[#2dd4bf] hover:text-[#f1f4f5] underline underline-offset-4 decoration-[#2dd4bf]/45 cursor-pointer transition">Rip open pack</button>
           </div>
         </div>
       </div>
 
+      <div data-deck-nav class="relative z-10 hidden flex-col items-center gap-3.5 pt-4 sm:pt-6">
+        <div class="flex flex-wrap items-center justify-center gap-2.5 sm:gap-3 font-mono text-xs">
+          <button type="button" data-deck-prev class="${BTN}">← Prev</button>
+          <span data-deck-counter class="text-[#c5cfd4] tabular-nums min-w-[74px] text-center">01 / ${String(total).padStart(2, '0')}</span>
+          <button type="button" data-deck-next class="${BTN}">Next →</button>
+          <button type="button" data-deck-flip class="${BTN}">Flip ↻</button>
+          <a data-deck-link href="#" target="_blank" rel="noreferrer" class="hidden text-[#2dd4bf] hover:text-[#f1f4f5] hover:underline"></a>
+        </div>
+        <div class="flex flex-wrap items-center justify-center gap-2 font-mono text-[11px]" data-deck-tabs>
+          ${cards
+            .map(
+              (card, idx) =>
+                `<button type="button" data-deck-jump="${idx}" class="px-2.5 py-1 rounded border border-[#232c30] bg-[#111517] text-[#85939a] cursor-pointer transition">${String(idx + 1).padStart(2, '0')} · ${esc(card.category)}</button>`,
+            )
+            .join('')}
+        </div>
+        <p class="font-mono text-[11px] text-[#85939a] text-center">Flick the top card sideways, tap to flip, or use ← →.</p>
+      </div>
+
       <aside
         data-card-detail
         aria-live="polite"
-        class="hidden mt-6 lg:mt-0 lg:absolute lg:right-2 xl:right-8 2xl:right-14 lg:top-1/2 lg:-translate-y-1/2 lg:w-[304px] xl:w-[336px] z-10 rounded-lg border border-[#232c30] bg-[#0e1316]/90 backdrop-blur-md p-5 space-y-3.5 shadow-2xl select-text"
+        class="hidden mt-5 lg:mt-0 lg:absolute lg:right-2 xl:right-8 2xl:right-14 lg:top-[320px] 2xl:top-[370px] lg:-translate-y-1/2 lg:w-[304px] xl:w-[336px] z-10 rounded-lg border border-[#232c30] bg-[#0e1316]/90 backdrop-blur-md p-5 space-y-3.5 shadow-2xl select-text"
       ></aside>
-    </div>
-
-    <div data-deck-nav class="relative z-10 hidden flex-col items-center gap-4 pt-6 sm:pt-8">
-      <div class="flex flex-wrap items-center justify-center gap-3 font-mono text-xs">
-        <button type="button" data-deck-prev class="${BTN}">← Prev</button>
-        <span data-deck-counter class="text-[#c5cfd4] tabular-nums min-w-[74px] text-center">01 / ${String(total).padStart(2, '0')}</span>
-        <button type="button" data-deck-next class="${BTN}">Next →</button>
-        <button type="button" data-deck-flip class="${BTN}">Flip ↻</button>
-        <a data-deck-link href="#" target="_blank" rel="noreferrer" class="hidden text-[#2dd4bf] hover:text-[#f1f4f5] hover:underline"></a>
-      </div>
-      <div class="flex flex-wrap items-center justify-center gap-2 font-mono text-[11px]" data-deck-tabs>
-        ${cards
-          .map(
-            (card, idx) =>
-              `<button type="button" data-deck-jump="${idx}" class="px-2.5 py-1 rounded border border-[#232c30] bg-[#111517] text-[#85939a] cursor-pointer transition">${String(idx + 1).padStart(2, '0')} · ${esc(card.category)}</button>`,
-          )
-          .join('')}
-      </div>
-      <p class="font-mono text-[11px] text-[#85939a] text-center">Flick the top card sideways, click it to flip, click a card behind to bring it forward, or use ← →.</p>
     </div>
 
     <div data-fallback-grid class="hidden grid-cols-1 md:grid-cols-2 gap-6">
