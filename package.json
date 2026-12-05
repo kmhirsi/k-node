@@ -1,0 +1,19 @@
+{
+  "name": "k-node",
+  "version": "1.0.0",
+  "description": "Personal welcome page, interactive project hub, and CV site for k-node.ch",
+  "main": "index.js",
+  "scripts": {
+    "test": "echo \"Error: no test specified\" && exit 1",
+    "health": "delamain health",
+    "webui": "delamain webui"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "module",
+  "private": "true",
+  "devDependencies": {
+    "delamain": "github:kmhirsi/delamain"
+  }
+}
