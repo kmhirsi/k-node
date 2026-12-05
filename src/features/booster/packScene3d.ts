@@ -394,7 +394,8 @@ export function mountPackScene3d(
   bodyGroup.add(tearGuideMesh);
 
   // --- Real 3D beveled rounded-corner card meshes: same objects sit in pouch, rise out, and become the deck ---
-  const cardPbr = createCardPbrMaps(isMobile);
+  const cardPbr = createCardPbrMaps(isMobile, true);
+  const cardBackPbr = createCardPbrMaps(isMobile, false);
   const sharedCardBack = createSharedCardBack(isMobile);
   const cardChassisGeo = new ExtrudeGeometry(
     createRoundedRectShape(CARD_W - CARD_BEVEL * 2, CARD_H - CARD_BEVEL * 2, CARD_RADIUS),
@@ -435,7 +436,7 @@ export function mountPackScene3d(
       compact: isMobile,
     });
     const front = makeFaceMaterial(cardTextures.front, cardPbr, isMobile);
-    const back = makeFaceMaterial(cardTextures.back, cardPbr, isMobile);
+    const back = makeFaceMaterial(cardTextures.back, cardBackPbr, isMobile);
 
     const group = new Group();
     const chassisMesh = new Mesh(cardChassisGeo, cardEdgeMat);
@@ -1262,6 +1263,9 @@ export function mountPackScene3d(
   renderer.initTexture(cardPbr.roughnessMap);
   renderer.initTexture(cardPbr.metalnessMap);
   renderer.initTexture(cardPbr.normalMap);
+  renderer.initTexture(cardBackPbr.roughnessMap);
+  renderer.initTexture(cardBackPbr.metalnessMap);
+  renderer.initTexture(cardBackPbr.normalMap);
   renderer.initTexture(sharedCardBack.texture);
   for (const rig of rigs) {
     renderer.initTexture(rig.textures.front);
@@ -1588,6 +1592,7 @@ export function mountPackScene3d(
       cardChassisGeo.dispose();
       cardFaceGeo.dispose();
       cardPbr.dispose();
+      cardBackPbr.dispose();
       sharedCardBack.dispose();
       sparkGeo.dispose();
       shadowGeo.dispose();

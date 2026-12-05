@@ -779,7 +779,7 @@ function drawBack(ctx: CanvasRenderingContext2D, logo: HTMLImageElement | null):
  * satin foil colored inner plate, raised metallic bezel around the live demo window,
  * and subtle recessed metallic Dex strip.
  */
-export function createCardPbrMaps(compact = false): CardPbrMaps {
+export function createCardPbrMaps(compact = false, includeArtWindow = true): CardPbrMaps {
   const w = compact ? 256 : 384;
   const h = compact ? 358 : 536;
   const sx = w / CARD_TEX_W;
@@ -800,18 +800,20 @@ export function createCardPbrMaps(compact = false): CardPbrMaps {
     roundRectPath(rCtx, bX, bY, w - bX * 2, h - bY * 2, 10);
     rCtx.fill();
 
-    // Metallic bezel around the live demo window
-    rCtx.strokeStyle = 'rgb(56, 56, 56)';
-    rCtx.lineWidth = 5;
-    roundRectPath(
-      rCtx,
-      (ART_RECT.x - 6) * sx,
-      (ART_RECT.y - 6) * sy,
-      (ART_RECT.w + 12) * sx,
-      (ART_RECT.h + 12) * sy,
-      6,
-    );
-    rCtx.stroke();
+    if (includeArtWindow) {
+      // Metallic bezel around the live demo window
+      rCtx.strokeStyle = 'rgb(56, 56, 56)';
+      rCtx.lineWidth = 5;
+      roundRectPath(
+        rCtx,
+        (ART_RECT.x - 6) * sx,
+        (ART_RECT.y - 6) * sy,
+        (ART_RECT.w + 12) * sx,
+        (ART_RECT.h + 12) * sy,
+        6,
+      );
+      rCtx.stroke();
+    }
   }
 
   // 2. Metalness map (high-metalness silver border & art frame, medium-satin inner foil)
@@ -827,21 +829,23 @@ export function createCardPbrMaps(compact = false): CardPbrMaps {
     roundRectPath(mCtx, bX, bY, w - bX * 2, h - bY * 2, 10);
     mCtx.fill();
 
-    // Metallic silver frame around the live demo window
-    mCtx.strokeStyle = 'rgb(228, 228, 228)';
-    mCtx.lineWidth = 5;
-    roundRectPath(
-      mCtx,
-      (ART_RECT.x - 6) * sx,
-      (ART_RECT.y - 6) * sy,
-      (ART_RECT.w + 12) * sx,
-      (ART_RECT.h + 12) * sy,
-      6,
-    );
-    mCtx.stroke();
+    if (includeArtWindow) {
+      // Metallic silver frame around the live demo window
+      mCtx.strokeStyle = 'rgb(228, 228, 228)';
+      mCtx.lineWidth = 5;
+      roundRectPath(
+        mCtx,
+        (ART_RECT.x - 6) * sx,
+        (ART_RECT.y - 6) * sy,
+        (ART_RECT.w + 12) * sx,
+        (ART_RECT.h + 12) * sy,
+        6,
+      );
+      mCtx.stroke();
+    }
   }
 
-  // 3. Procedural normal map (raised silver border bevel, micro-grain, recessed demo window)
+  // 3. Procedural normal map (raised silver border bevel, micro-grain, optional recessed demo window)
   const normCanvas = document.createElement('canvas');
   normCanvas.width = w;
   normCanvas.height = h;
@@ -866,8 +870,8 @@ export function createCardPbrMaps(compact = false): CardPbrMaps {
           hVal += 0.18;
         }
 
-        // Raised metallic lip & recessed OLED demo window
-        if (x >= artL && x <= artR && y >= artT && y <= artB) {
+        // Raised metallic lip & recessed OLED demo window (front face only)
+        if (includeArtWindow && x >= artL && x <= artR && y >= artT && y <= artB) {
           const inset = Math.min(x - artL, artR - x, y - artT, artB - y);
           if (inset < 3.5) {
             hVal += 0.22;
