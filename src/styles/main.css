@@ -44,12 +44,273 @@ body {
   color: #e0f2fe;
 }
 
+/* Segment 02 — 3D Sculpted Metallic TCG Booster Pack & Project Deck */
+
+.booster-pack-scene {
+  perspective: 1200px;
+}
+
+.booster-pack {
+  --tilt-x: 0deg;
+  --tilt-y: 0deg;
+  --foil-x: 50%;
+  --foil-y: 35%;
+  --tear-progress: 0;
+  position: relative;
+  width: min(100%, 296px);
+  border-radius: 18px;
+  transform-style: preserve-3d;
+  transform: rotateX(var(--tilt-x)) rotateY(var(--tilt-y));
+  transition:
+    transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 220ms ease;
+  box-shadow:
+    0 24px 55px rgba(2, 6, 23, 0.78),
+    0 0 0 1px rgba(148, 163, 184, 0.24),
+    0 0 36px rgba(56, 189, 248, 0.14);
+}
+
+.booster-pack:hover {
+  box-shadow:
+    0 30px 65px rgba(2, 6, 23, 0.85),
+    0 0 0 1px rgba(125, 211, 252, 0.38),
+    0 0 48px rgba(56, 189, 248, 0.24);
+}
+
+.booster-crimp {
+  height: 18px;
+  background-image:
+    repeating-linear-gradient(
+      90deg,
+      rgba(226, 232, 240, 0.18) 0px,
+      rgba(226, 232, 240, 0.18) 2px,
+      rgba(15, 23, 42, 0.72) 2px,
+      rgba(15, 23, 42, 0.72) 5px
+    ),
+    linear-gradient(180deg, #1e293b 0%, #0f172a 100%);
+  border-left: 1px solid rgba(148, 163, 184, 0.22);
+  border-right: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.booster-crimp-top {
+  border-radius: 16px 16px 0 0;
+  border-top: 1px solid rgba(226, 232, 240, 0.25);
+  border-bottom: 1px dashed rgba(125, 211, 252, 0.35);
+}
+
+.booster-crimp-bottom {
+  border-radius: 0 0 16px 16px;
+  border-top: 1px solid rgba(148, 163, 184, 0.2);
+  border-bottom: 1px solid rgba(148, 163, 184, 0.28);
+}
+
+.booster-tear-strip {
+  position: relative;
+  display: flex;
+  width: 100%;
+  cursor: grab;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  border: 0;
+  border-bottom: 1px dashed rgba(56, 189, 248, 0.55);
+  background: linear-gradient(
+    90deg,
+    rgba(14, 116, 144, 0.38) 0%,
+    rgba(56, 189, 248, 0.22) 50%,
+    rgba(99, 102, 241, 0.35) 100%
+  );
+  padding: 10px 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  color: #e0f2fe;
+  text-transform: uppercase;
+  touch-action: pan-y;
+  user-select: none;
+  transform: translateX(calc(var(--tear-progress) * 14px))
+    rotateZ(calc(var(--tear-progress) * -1.8deg));
+  transition:
+    background-color 160ms ease,
+    transform 120ms ease;
+}
+
+.booster-tear-strip:hover {
+  background: linear-gradient(
+    90deg,
+    rgba(14, 116, 144, 0.52) 0%,
+    rgba(56, 189, 248, 0.36) 50%,
+    rgba(99, 102, 241, 0.48) 100%
+  );
+}
+
+.booster-tear-strip[data-dragging='true'] {
+  cursor: grabbing;
+}
+
+.booster-tear-notch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 2px;
+  background: rgba(125, 211, 252, 0.85);
+  box-shadow: 0 0 10px rgba(56, 189, 248, 0.75);
+}
+
+.booster-pack-body {
+  position: relative;
+  overflow: hidden;
+  padding: 20px 22px 22px;
+  background:
+    radial-gradient(120% 80% at 15% 10%, rgba(56, 189, 248, 0.18), transparent 55%),
+    radial-gradient(110% 90% at 88% 85%, rgba(129, 140, 248, 0.2), transparent 60%),
+    linear-gradient(145deg, #0f172a 0%, #090e1a 48%, #111827 100%);
+  border-left: 1px solid rgba(148, 163, 184, 0.22);
+  border-right: 1px solid rgba(148, 163, 184, 0.22);
+}
+
+.booster-foil-sheen {
+  pointer-events: none;
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(
+      circle 170px at var(--foil-x) var(--foil-y),
+      rgba(224, 242, 254, 0.24) 0%,
+      rgba(56, 189, 248, 0.14) 30%,
+      rgba(168, 85, 247, 0.08) 55%,
+      transparent 78%
+    ),
+    linear-gradient(
+      115deg,
+      transparent 20%,
+      rgba(255, 255, 255, 0.06) 44%,
+      rgba(125, 211, 252, 0.1) 50%,
+      transparent 70%
+    );
+  mix-blend-mode: screen;
+}
+
+.booster-pack-content {
+  position: relative;
+  z-index: 1;
+}
+
+.booster-emblem {
+  display: flex;
+  height: 76px;
+  width: 76px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 20px;
+  border: 1px solid rgba(125, 211, 252, 0.34);
+  background: linear-gradient(160deg, rgba(15, 23, 42, 0.92), rgba(30, 41, 59, 0.55));
+  box-shadow:
+    inset 0 1px 0 rgba(224, 242, 254, 0.25),
+    0 12px 26px rgba(2, 6, 23, 0.65);
+}
+
+.booster-sparks {
+  position: absolute;
+  top: 28px;
+  left: 50%;
+  z-index: 20;
+  width: 0;
+  height: 0;
+}
+
+.booster-spark {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+  background: var(--spark-color, #38bdf8);
+  box-shadow: 0 0 12px var(--spark-color, #38bdf8);
+  opacity: 0;
+  animation: booster-spark-fly 640ms cubic-bezier(0.16, 1, 0.3, 1) var(--spark-delay, 0ms) forwards;
+}
+
+@keyframes booster-spark-fly {
+  0% {
+    opacity: 1;
+    transform: translate(0, 0) scale(1);
+  }
+  70% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(var(--spark-x, 0px), var(--spark-y, -40px)) scale(0.2);
+  }
+}
+
+.project-card-shell {
+  perspective: 1200px;
+  animation: card-deal-in 420ms cubic-bezier(0.22, 1, 0.36, 1) var(--deal-delay, 0ms) both;
+}
+
+@keyframes card-deal-in {
+  0% {
+    opacity: 0;
+    transform: translateY(18px) scale(0.96);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.project-card-inner {
+  display: grid;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 520ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.project-card-shell[data-flipped='true'] .project-card-inner {
+  transform: rotateY(180deg);
+}
+
+.project-card-face {
+  grid-area: 1 / 1;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.project-card-front {
+  pointer-events: auto;
+}
+
+.project-card-back {
+  transform: rotateY(180deg);
+  pointer-events: none;
+}
+
+.project-card-shell[data-flipped='true'] .project-card-front {
+  pointer-events: none;
+}
+
+.project-card-shell[data-flipped='true'] .project-card-back {
+  pointer-events: auto;
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;
   }
 
-  .nav-pill-link {
+  .nav-pill-link,
+  .booster-pack,
+  .booster-tear-strip,
+  .project-card-inner {
     transition: none;
+  }
+
+  .booster-spark,
+  .project-card-shell {
+    animation: none;
   }
 }

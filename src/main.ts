@@ -6,8 +6,9 @@ import {
   TOPOLOGY_EDGES,
   TOPOLOGY_NODES,
   type CvData,
-  type ProjectCardData,
 } from './data/site';
+import { mountBooster } from './features/booster/mountBooster';
+import { createDemoRegistry } from './features/demos/registry';
 import { mountTopology } from './features/topology/mountTopology';
 
 function escapeHtml(value: string): string {
@@ -16,56 +17,6 @@ function escapeHtml(value: string): string {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
-}
-
-function renderProjectDeck(cards: readonly ProjectCardData[]): string {
-  const cardItems = cards
-    .map((card) => {
-      const tags = card.tags
-        .map(
-          (tag) =>
-            `<span class="rounded-full border border-slate-800 bg-slate-950/80 px-2.5 py-0.5 font-mono text-[11px] text-slate-300">${escapeHtml(tag)}</span>`,
-        )
-        .join('');
-
-      const repoLink = card.repoUrl
-        ? `<a
-            href="${escapeHtml(card.repoUrl)}"
-            target="_blank"
-            rel="noopener noreferrer"
-            class="font-mono text-xs text-sky-300 transition hover:text-sky-200"
-          >GitHub &rarr;</a>`
-        : '';
-
-      return `
-        <article
-          class="obsidian-surface flex flex-col justify-between rounded-2xl p-5"
-          data-demo-id="${escapeHtml(card.demoId)}"
-        >
-          <div>
-            <div class="flex items-center justify-between gap-2">
-              <span class="font-mono text-[11px] tracking-wider text-sky-300 uppercase">
-                ${escapeHtml(card.rarity)}
-              </span>
-              ${repoLink}
-            </div>
-            <h3 class="mt-2 text-lg font-semibold text-white">${escapeHtml(card.title)}</h3>
-            <p class="mt-0.5 text-xs text-slate-400">${escapeHtml(card.subtitle)}</p>
-            <p class="mt-3 text-sm leading-relaxed text-slate-300">${escapeHtml(card.summary)}</p>
-          </div>
-          <div class="mt-4 flex flex-wrap gap-1.5">
-            ${tags}
-          </div>
-        </article>
-      `;
-    })
-    .join('');
-
-  return `
-    <div class="mt-6 grid gap-4 md:grid-cols-3" data-stage="projects">
-      ${cardItems}
-    </div>
-  `;
 }
 
 function renderCvSection(cv: CvData): string {
@@ -275,7 +226,7 @@ function renderShell(): string {
           <p class="mt-2 max-w-2xl text-sm leading-relaxed text-slate-300">
             Curated public engineering experiments and interactive browser demos.
           </p>
-          ${renderProjectDeck(PROJECT_CARDS)}
+          <div class="mt-6" data-stage="projects" data-booster-root></div>
         </section>
 
         <section id="cv" aria-labelledby="cv-heading" class="scroll-mt-28">
@@ -300,6 +251,11 @@ export function mountApp(container: HTMLElement): () => void {
   const topologyStage = container.querySelector<HTMLElement>('[data-stage="topology"]');
   const cleanupTopology = topologyStage
     ? mountTopology(topologyStage, TOPOLOGY_NODES, TOPOLOGY_EDGES)
+    : null;
+
+  const boosterRoot = container.querySelector<HTMLElement>('[data-booster-root]');
+  const cleanupBooster = boosterRoot
+    ? mountBooster(boosterRoot, PROJECT_CARDS, createDemoRegistry())
     : null;
 
   const navLinks = Array.from(container.querySelectorAll<HTMLAnchorElement>('[data-nav-target]'));
@@ -382,6 +338,7 @@ export function mountApp(container: HTMLElement): () => void {
       return;
     }
     cleanedUp = true;
+    cleanupBooster?.();
     cleanupTopology?.();
     observer?.disconnect();
     window.removeEventListener('scroll', onScroll);
