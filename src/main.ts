@@ -1,11 +1,36 @@
+import '@fontsource/jetbrains-mono/400.css';
+import '@fontsource/jetbrains-mono/500.css';
+import '@fontsource/jetbrains-mono/600.css';
+import '@fontsource/space-grotesk/400.css';
+import '@fontsource/space-grotesk/500.css';
+import '@fontsource/space-grotesk/600.css';
+import '@fontsource/space-grotesk/700.css';
 import './styles/main.css';
-import { CV_DATA, PROJECT_CARDS, SITE_PROFILE, TOPOLOGY_EDGES, TOPOLOGY_NODES } from './data/site';
+import {
+  renderEpflLogo,
+  renderGithubIcon,
+  renderLinkedinIcon,
+  renderLogitechLogo,
+  renderMailIcon,
+  renderServiceLogo,
+} from './components/logos';
+import {
+  CV_DATA,
+  INITIAL_PROJECT_DECK,
+  SITE_PROFILE,
+  TOPOLOGY_EDGES,
+  TOPOLOGY_NODES,
+} from './data/site';
 import { mountBooster } from './features/booster/mountBooster';
 import { renderCvSection } from './features/cv/renderCvSection';
+import { createDelamainPipelineSurface } from './features/demos/delamainPipeline';
+import { createGptAttentionSurface } from './features/demos/gptAttention';
+import { createMakeRobotSurface } from './features/demos/makeRobotArena';
+import { createPtcgCvSurface } from './features/demos/ptcgCvScanner';
 import { createDemoRegistry } from './features/demos/registry';
 import { mountTopology } from './features/topology/mountTopology';
 
-function escapeHtml(value: string): string {
+function esc(value: string): string {
   return value
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
@@ -13,221 +38,152 @@ function escapeHtml(value: string): string {
     .replaceAll('"', '&quot;');
 }
 
-function renderShell(): string {
-  const navLinks = SITE_PROFILE.sections
-    .map(
-      (section) => `
-        <a
-          href="#${section.id}"
-          data-nav-target="${section.id}"
-          class="nav-pill-link rounded-full border border-transparent px-3 py-1.5 font-mono text-xs text-slate-300 hover:text-white sm:px-3.5"
-        >
-          <span class="text-sky-300/90">${section.index}</span>
-          <span class="ml-1">${escapeHtml(section.navLabel)}</span>
-        </a>
-      `,
-    )
-    .join('');
-
-  return `
-    <div class="min-h-screen text-slate-100">
-      <header class="sticky top-0 z-50 px-4 pt-4">
-        <nav
-          aria-label="Primary"
-          class="obsidian-pill-nav mx-auto flex max-w-4xl flex-wrap items-center justify-between gap-2 rounded-full px-3 py-2 sm:px-4"
-        >
-          <a
-            href="#corner"
-            class="px-2 font-mono text-xs font-semibold tracking-wide text-sky-300 transition hover:text-sky-200"
-          >
-            ${escapeHtml(SITE_PROFILE.domain)}
-          </a>
-          <div class="flex flex-wrap items-center gap-1">
-            ${navLinks}
-          </div>
-          <a
-            href="${escapeHtml(SITE_PROFILE.links.requestCv)}"
-            class="hidden rounded-full border border-sky-400/35 bg-sky-400/10 px-3 py-1.5 font-mono text-xs text-sky-200 transition hover:bg-sky-400/20 sm:inline-flex"
-          >
-            ${escapeHtml(CV_DATA.requestCvLabel)}
-          </a>
-        </nav>
-      </header>
-
-      <main class="mx-auto max-w-5xl space-y-24 px-5 pt-14 pb-24 sm:px-6 sm:pt-20">
-        <section id="corner" aria-labelledby="corner-heading" class="scroll-mt-28 space-y-8">
-          <div class="space-y-4">
-            <p class="font-mono text-xs tracking-widest text-sky-300 uppercase">01 My Corner</p>
-            <h1 id="corner-heading" class="text-4xl font-bold tracking-tight text-white sm:text-5xl">${escapeHtml(SITE_PROFILE.name)}</h1>
-            <p class="text-lg font-medium text-slate-200">${escapeHtml(SITE_PROFILE.role)}</p>
-            <p class="max-w-2xl text-base leading-relaxed text-slate-300">
-              ${escapeHtml(SITE_PROFILE.intro)}
-            </p>
-            <p class="font-mono text-xs text-slate-400">${escapeHtml(SITE_PROFILE.region)}</p>
-          </div>
-
-          <div class="flex flex-wrap items-center gap-3" aria-label="External profiles">
-            <a
-              href="${escapeHtml(SITE_PROFILE.links.github)}"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="rounded-full border border-slate-700/80 bg-slate-900/70 px-4 py-2 text-sm text-slate-100 transition hover:border-sky-400/40 hover:text-sky-200"
-            >
-              GitHub
-            </a>
-            <a
-              href="${escapeHtml(SITE_PROFILE.links.linkedin)}"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="rounded-full border border-slate-700/80 bg-slate-900/70 px-4 py-2 text-sm text-slate-100 transition hover:border-sky-400/40 hover:text-sky-200"
-            >
-              LinkedIn
-            </a>
-            <a
-              href="${escapeHtml(SITE_PROFILE.links.email)}"
-              class="rounded-full border border-slate-700/80 bg-slate-900/70 px-4 py-2 text-sm text-slate-100 transition hover:border-sky-400/40 hover:text-sky-200"
-            >
-              Email
-            </a>
-            <a
-              href="${escapeHtml(SITE_PROFILE.links.requestCv)}"
-              class="rounded-full border border-sky-400/40 bg-sky-400/15 px-4 py-2 text-sm font-medium text-sky-100 transition hover:bg-sky-400/25"
-            >
-              ${escapeHtml(CV_DATA.requestCvLabel)}
-            </a>
-          </div>
-
-          <div data-stage="topology"></div>
-        </section>
-
-        <section id="projects" aria-labelledby="projects-heading" class="scroll-mt-28">
-          <p class="font-mono text-xs tracking-widest text-sky-300 uppercase">02 Projects</p>
-          <h2 id="projects-heading" class="mt-2 text-3xl font-bold tracking-tight text-white">
-            Project Deck
-          </h2>
-          <p class="mt-2 max-w-2xl text-sm leading-relaxed text-slate-300">
-            Curated public engineering experiments and interactive browser demos.
-          </p>
-          <div class="mt-6" data-stage="projects" data-booster-root></div>
-        </section>
-
-        <section id="cv" aria-labelledby="cv-heading" class="scroll-mt-28">
-          <p class="font-mono text-xs tracking-widest text-sky-300 uppercase">03 CV</p>
-          <h2 id="cv-heading" class="mt-2 text-3xl font-bold tracking-tight text-white">
-            CV &amp; Background
-          </h2>
-          ${renderCvSection(CV_DATA)}
-        </section>
-      </main>
-
-      <footer class="border-t border-slate-900/90 px-5 py-8 text-center font-mono text-xs text-slate-500">
-        <p>${escapeHtml(SITE_PROFILE.name)} &middot; ${escapeHtml(SITE_PROFILE.domain)}</p>
-      </footer>
-    </div>
-  `;
-}
-
 export function mountApp(container: HTMLElement): () => void {
-  container.innerHTML = renderShell();
+  container.innerHTML = `
+    <header class="sticky top-0 z-40 w-full border-b border-[#232c30] bg-[#0a0c0d]/95 backdrop-blur-md">
+      <div class="w-full max-w-[min(94vw,2200px)] mx-auto px-5 sm:px-8 lg:px-12 2xl:px-16 h-14 flex items-center justify-between gap-4">
+        <a href="#corner" class="flex items-center gap-2.5 font-mono text-xs sm:text-sm shrink-0">
+          ${renderServiceLogo('knode', 'w-5 h-5')}
+          <span class="font-semibold text-[#f1f4f5] tracking-tight">${esc(SITE_PROFILE.domain)}</span>
+        </a>
 
-  const topologyStage = container.querySelector<HTMLElement>('[data-stage="topology"]');
-  const cleanupTopology = topologyStage
-    ? mountTopology(topologyStage, TOPOLOGY_NODES, TOPOLOGY_EDGES)
-    : null;
+        <nav aria-label="Primary sections" class="flex items-center h-full gap-5 sm:gap-8 font-mono text-xs sm:text-sm overflow-x-auto whitespace-nowrap">
+          <a href="#corner" data-nav-sec="corner" class="nav-link active h-full inline-flex items-center transition">01 · Corner</a>
+          <a href="#projects" data-nav-sec="projects" class="nav-link h-full inline-flex items-center transition">02 · Projects</a>
+          <a href="#cv" data-nav-sec="cv" class="nav-link h-full inline-flex items-center transition">03 · Background</a>
+        </nav>
+
+        <div class="flex items-center gap-3 sm:gap-4 font-mono text-xs shrink-0 text-[#85939a]">
+          <a href="${esc(SITE_PROFILE.githubUrl)}" target="_blank" rel="noreferrer" aria-label="GitHub" class="inline-flex items-center gap-1.5 hover:text-[#f1f4f5] transition">
+            ${renderGithubIcon('w-4 h-4')}<span class="hidden md:inline">GitHub</span>
+          </a>
+          <a href="${esc(SITE_PROFILE.linkedinUrl)}" target="_blank" rel="noreferrer" aria-label="LinkedIn" class="inline-flex items-center gap-1.5 hover:text-[#f1f4f5] transition">
+            ${renderLinkedinIcon('w-4 h-4')}<span class="hidden md:inline">LinkedIn</span>
+          </a>
+          <a href="mailto:${esc(SITE_PROFILE.email)}" aria-label="Email" class="inline-flex items-center gap-1.5 hover:text-[#2dd4bf] transition">
+            ${renderMailIcon('w-4 h-4')}<span class="hidden lg:inline">Email</span>
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <main class="w-full max-w-[min(94vw,2200px)] mx-auto px-5 sm:px-8 lg:px-12 2xl:px-16 divide-y divide-[#232c30]">
+      <section id="corner" class="relative z-10 py-14 sm:py-20 xl:py-24">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 xl:gap-14 items-center">
+          <div class="lg:col-span-5 2xl:col-span-4 space-y-6">
+            <div class="font-mono text-xs text-[#85939a] uppercase tracking-[0.16em]">
+              01 · Lausanne, Switzerland
+            </div>
+
+            <div class="flex items-center gap-5">
+              <img
+                src="${esc(SITE_PROFILE.avatarUrl)}"
+                alt="${esc(SITE_PROFILE.name)}"
+                class="w-20 h-20 sm:w-24 sm:h-24 2xl:w-28 2xl:h-28 rounded-full object-cover border border-[#232c30] shrink-0 select-none"
+              />
+              <div class="space-y-2.5 min-w-0">
+                <h1 class="text-4xl sm:text-5xl 2xl:text-6xl font-bold tracking-tight text-[#f1f4f5] leading-[1.03]">
+                  ${esc(SITE_PROFILE.name)}
+                </h1>
+                <div class="flex flex-wrap items-center gap-3.5 font-mono text-xs sm:text-sm text-[#c5cfd4]">
+                  <span class="inline-flex items-center gap-2">
+                    ${renderLogitechLogo('h-4 w-auto')}
+                    <span>Software Engineer</span>
+                  </span>
+                  <span class="text-[#232c30]">|</span>
+                  <span class="inline-flex items-center gap-2">
+                    ${renderEpflLogo('h-4 w-auto')}
+                    <span>MSc CS</span>
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <p class="text-sm sm:text-base xl:text-lg text-[#c5cfd4] leading-relaxed max-w-xl">
+              ${esc(SITE_PROFILE.bio)}
+            </p>
+          </div>
+
+          <div class="lg:col-span-7 2xl:col-span-8" data-topology-root></div>
+        </div>
+      </section>
+
+      <section id="projects" class="reveal py-16 sm:py-24 xl:py-28 space-y-8" data-booster-root></section>
+
+      <section id="cv" class="relative z-10 reveal py-16 sm:py-24 xl:py-28 space-y-10" data-cv-root></section>
+    </main>
+  `;
+
+  const cleanups: Array<() => void> = [];
+
+  const topologyRoot = container.querySelector<HTMLElement>('[data-topology-root]');
+  if (topologyRoot) {
+    cleanups.push(mountTopology(topologyRoot, TOPOLOGY_NODES, TOPOLOGY_EDGES));
+  }
+
+  const registry = createDemoRegistry();
+  registry.register('gpt-attention', createGptAttentionSurface);
+  registry.register('ptcg-cv', createPtcgCvSurface);
+  registry.register('make-robot', createMakeRobotSurface);
+  registry.register('delamain-pipeline', createDelamainPipelineSurface);
 
   const boosterRoot = container.querySelector<HTMLElement>('[data-booster-root]');
-  const cleanupBooster = boosterRoot
-    ? mountBooster(boosterRoot, PROJECT_CARDS, createDemoRegistry())
-    : null;
-
-  const navLinks = Array.from(container.querySelectorAll<HTMLAnchorElement>('[data-nav-target]'));
-  const sections = SITE_PROFILE.sections
-    .map((section) => container.querySelector<HTMLElement>(`#${section.id}`))
-    .filter((section): section is HTMLElement => section !== null);
-
-  let activeId: string = SITE_PROFILE.sections[0]?.id ?? 'corner';
-
-  const setActiveNav = (targetId: string): void => {
-    activeId = targetId;
-    for (const link of navLinks) {
-      if (link.dataset['navTarget'] === targetId) {
-        link.setAttribute('aria-current', 'location');
-      } else {
-        link.removeAttribute('aria-current');
-      }
-    }
-  };
-
-  setActiveNav(activeId);
-
-  const onNavClick = (event: Event): void => {
-    const target = event.currentTarget;
-    if (target instanceof HTMLAnchorElement && target.dataset['navTarget']) {
-      setActiveNav(target.dataset['navTarget']);
-    }
-  };
-
-  for (const link of navLinks) {
-    link.addEventListener('click', onNavClick);
+  if (boosterRoot) {
+    cleanups.push(mountBooster(boosterRoot, INITIAL_PROJECT_DECK, registry));
   }
 
-  let observer: IntersectionObserver | null = null;
-  if (typeof IntersectionObserver !== 'undefined' && sections.length > 0) {
-    observer = new IntersectionObserver(
+  const cvRoot = container.querySelector<HTMLElement>('[data-cv-root]');
+  if (cvRoot) {
+    cvRoot.innerHTML = renderCvSection(CV_DATA, SITE_PROFILE);
+  }
+
+  const sectionIds = ['corner', 'projects', 'cv'] as const;
+  const onScroll = (): void => {
+    let active: (typeof sectionIds)[number] = 'corner';
+    for (const id of sectionIds) {
+      const sec = container.querySelector<HTMLElement>(`#${id}`);
+      if (sec && sec.getBoundingClientRect().top <= window.innerHeight * 0.42) {
+        active = id;
+      }
+    }
+    for (const id of sectionIds) {
+      const link = container.querySelector<HTMLElement>(`[data-nav-sec="${id}"]`);
+      link?.classList.toggle('active', id === active);
+    }
+  };
+  window.addEventListener('scroll', onScroll, { passive: true });
+  cleanups.push(() => {
+    window.removeEventListener('scroll', onScroll);
+  });
+
+  const revealTargets = Array.from(container.querySelectorAll<HTMLElement>('.reveal'));
+  if (typeof IntersectionObserver !== 'undefined') {
+    const observer = new IntersectionObserver(
       (entries) => {
-        const visible = entries
-          .filter((entry) => entry.isIntersecting)
-          .toSorted((a, b) => b.intersectionRatio - a.intersectionRatio);
-        const topEntry = visible[0];
-        if (topEntry && topEntry.target.id) {
-          setActiveNav(topEntry.target.id);
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            entry.target.classList.add('visible');
+          }
         }
       },
-      {
-        rootMargin: '-20% 0px -55% 0px',
-        threshold: [0.1, 0.25, 0.5],
-      },
+      { threshold: 0.06 },
     );
-
-    for (const section of sections) {
-      observer.observe(section);
+    for (const el of revealTargets) {
+      observer.observe(el);
+    }
+    cleanups.push(() => {
+      observer.disconnect();
+    });
+  } else {
+    for (const el of revealTargets) {
+      el.classList.add('visible');
     }
   }
 
-  const onScroll = (): void => {
-    if (sections.length === 0) {
-      return;
-    }
-
-    const scrollThreshold = 140;
-    let current = sections[0]?.id ?? activeId;
-    for (const section of sections) {
-      if (section.getBoundingClientRect().top <= scrollThreshold) {
-        current = section.id;
-      }
-    }
-
-    if (current !== activeId) {
-      setActiveNav(current);
-    }
-  };
-
-  window.addEventListener('scroll', onScroll, { passive: true });
-
-  let cleanedUp = false;
   return () => {
-    if (cleanedUp) {
-      return;
+    for (const fn of cleanups) {
+      fn();
     }
-    cleanedUp = true;
-    cleanupBooster?.();
-    cleanupTopology?.();
-    observer?.disconnect();
-    window.removeEventListener('scroll', onScroll);
-    for (const link of navLinks) {
-      link.removeEventListener('click', onNavClick);
-    }
-    container.innerHTML = '';
   };
 }
 

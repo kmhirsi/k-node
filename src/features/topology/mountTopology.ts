@@ -1,761 +1,366 @@
+import { SERVICE_LOGO_PATHS, type ServiceIconId, renderServiceLogo } from '../../components/logos';
 import type { TopologyEdge, TopologyNode } from '../../data/site';
-import { hitTestNode, projectTopology, type ProjectedNode } from './projection';
+import { type ProjectedNode, hitTestNode, projectTopology } from './projection';
 
-interface TopologyPacket {
-  edgeIndex: number;
-  progress: number;
+interface Packet {
+  edge: TopologyEdge;
+  t: number;
   speed: number;
-  direction: 1 | -1;
-  highVisibility: boolean;
-  color: string;
+  bright: boolean;
 }
 
-interface NodePalette {
-  readonly fill: string;
-  readonly glow: string;
-  readonly badgeClass: string;
+export interface TopologyOptions {
+  readonly onOpenUrl?: (url: string) => void;
 }
 
-const MAX_PITCH = 1.15;
-const DRAG_SENSITIVITY = 0.008;
-const DRAG_THRESHOLD_SQ = 25;
-const AUTO_ORBIT_SPEED = 0.14;
-const MAX_PACKETS = 64;
-const DEFAULT_WIDTH = 640;
-const DEFAULT_HEIGHT = 380;
-
-const KIND_PALETTES: Record<TopologyNode['kind'], NodePalette> = {
-  edge: {
-    fill: '#38bdf8',
-    glow: 'rgba(56, 189, 248, 0.55)',
-    badgeClass: 'border-sky-400/35 bg-sky-400/15 text-sky-200',
-  },
-  service: {
-    fill: '#2dd4bf',
-    glow: 'rgba(45, 212, 191, 0.5)',
-    badgeClass: 'border-teal-400/35 bg-teal-400/15 text-teal-200',
-  },
-  network: {
-    fill: '#a78bfa',
-    glow: 'rgba(167, 139, 250, 0.5)',
-    badgeClass: 'border-violet-400/35 bg-violet-400/15 text-violet-200',
-  },
-  compute: {
-    fill: '#f59e0b',
-    glow: 'rgba(245, 158, 11, 0.5)',
-    badgeClass: 'border-amber-400/35 bg-amber-400/15 text-amber-200',
-  },
-};
-
-function escapeHtml(value: string): string {
-  return value
+function escapeHtml(text: string): string {
+  return text
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(max, Math.max(min, value));
-}
-
-function getExposureLabel(node: TopologyNode): string {
-  if (node.exposure) {
-    return node.exposure;
+function preloadServiceLogos(): Map<ServiceIconId, HTMLImageElement> {
+  const images = new Map<ServiceIconId, HTMLImageElement>();
+  if (typeof Image === 'undefined') {
+    return images;
   }
-  if (node.publicUrl) {
-    return 'Public HTTPS';
+  for (const [key, src] of Object.entries(SERVICE_LOGO_PATHS) as Array<[ServiceIconId, string]>) {
+    const img = new Image();
+    img.src = src;
+    images.set(key, img);
   }
-  if (node.status === 'mesh') {
-    return 'Private Mesh';
-  }
-  if (node.kind === 'edge') {
-    return 'Public Edge';
-  }
-  if (node.kind === 'network') {
-    return 'Private Tunnel';
-  }
-  return 'Internal Service';
-}
-
-function createAmbientPackets(edges: readonly TopologyEdge[]): TopologyPacket[] {
-  return edges.map((_, index) => ({
-    edgeIndex: index,
-    progress: (index * 0.27) % 1,
-    speed: 0.22 + (index % 3) * 0.05,
-    direction: index % 2 === 0 ? 1 : -1,
-    highVisibility: false,
-    color: '#7dd3fc',
-  }));
-}
-
-function getEventClientCoords(event: Event): { clientX: number; clientY: number } {
-  const pointerLike = event as Partial<MouseEvent>;
-  return {
-    clientX: typeof pointerLike.clientX === 'number' ? pointerLike.clientX : 0,
-    clientY: typeof pointerLike.clientY === 'number' ? pointerLike.clientY : 0,
-  };
+  return images;
 }
 
 export function mountTopology(
   container: HTMLElement,
   nodes: readonly TopologyNode[],
   edges: readonly TopologyEdge[],
+  options: TopologyOptions = {},
 ): () => void {
-  const nodeById = new Map<string, TopologyNode>(nodes.map((node) => [node.id, node]));
-  let selectedNodeId: string | null = nodes[0]?.id ?? null;
-  let hoveredNodeId: string | null = null;
-  let pulseCount = 0;
+  const initialNode = nodes[0];
+  if (!initialNode) {
+    container.innerHTML = '';
+    return () => {};
+  }
 
-  const chipsMarkup = nodes
-    .map((node) => {
-      const palette = KIND_PALETTES[node.kind];
-      return `
-        <button
-          type="button"
-          data-topology-chip="${escapeHtml(node.id)}"
-          aria-pressed="${node.id === selectedNodeId ? 'true' : 'false'}"
-          class="inline-flex items-center gap-2 rounded-full border border-slate-800 bg-slate-950/75 px-3 py-1.5 font-mono text-xs text-slate-300 transition hover:border-sky-400/40 hover:text-white aria-pressed:border-sky-400/60 aria-pressed:bg-sky-400/15 aria-pressed:text-sky-100"
-        >
-          <span
-            class="h-2 w-2 rounded-full"
-            style="background-color: ${palette.fill}; box-shadow: 0 0 8px ${palette.glow};"
-            aria-hidden="true"
-          ></span>
-          <span>${escapeHtml(node.label)}</span>
-        </button>
-      `;
-    })
-    .join('');
+  const openUrl =
+    options.onOpenUrl ??
+    ((url: string): void => {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    });
 
   container.innerHTML = `
-    <div
-      class="obsidian-surface overflow-hidden rounded-2xl"
-      data-topology-root
-      data-active-packets="0"
-    >
-      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 px-5 py-4 sm:px-6">
-        <div>
-          <p class="font-mono text-xs tracking-wider text-sky-300 uppercase">Node Topology</p>
-          <p class="mt-0.5 text-sm text-slate-300">
-            Interactive 3D infrastructure graph for k-node.ch
-          </p>
+    <div class="relative rounded-md border border-[#232c30] bg-[#111517] overflow-hidden">
+      <div class="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-[#232c30] font-mono text-xs bg-[#0d1113]">
+        <div class="flex items-center gap-2.5">
+          ${renderServiceLogo('knode', 'w-4 h-4')}
+          <span class="text-[#f1f4f5] font-medium">k-node topology</span>
         </div>
-        <div class="flex flex-wrap items-center gap-2">
-          <span class="rounded-full border border-slate-800 bg-slate-950/70 px-3 py-1 font-mono text-xs text-slate-400">
-            ${String(nodes.length)} nodes
-          </span>
-          <span class="rounded-full border border-slate-800 bg-slate-950/70 px-3 py-1 font-mono text-xs text-slate-400">
-            ${String(edges.length)} links
-          </span>
-          <button
-            type="button"
-            data-topology-pulse
-            data-pulse-count="0"
-            class="inline-flex items-center gap-1.5 rounded-full border border-sky-400/40 bg-sky-400/15 px-3.5 py-1 font-mono text-xs font-medium text-sky-100 transition hover:border-sky-300/70 hover:bg-sky-400/25 active:scale-95"
-          >
-            <span class="h-1.5 w-1.5 rounded-full bg-sky-300" aria-hidden="true"></span>
-            <span>Pulse</span>
-          </button>
-        </div>
+        <span class="text-[#85939a]">Drag to orbit · Hover to inspect · Click to open</span>
       </div>
 
-      <div class="relative border-b border-slate-800/80 bg-[#04070f]">
-        <canvas
-          data-topology-canvas
-          class="block h-[320px] w-full cursor-grab touch-none select-none active:cursor-grabbing sm:h-[380px]"
-          aria-label="Interactive 3D k-node.ch node topology"
-        ></canvas>
-        <p class="pointer-events-none absolute right-4 bottom-3 rounded-full border border-slate-800/80 bg-slate-950/75 px-3 py-1 font-mono text-[11px] text-slate-400">
-          Drag to orbit &middot; Click node to inspect
-        </p>
+      <div class="relative h-[400px] sm:h-[460px] lg:h-[520px] xl:h-[580px] 2xl:h-[660px] w-full bg-[#0a0d0f]">
+        <canvas data-topo-canvas class="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"></canvas>
       </div>
 
-      <div class="space-y-4 px-5 py-4 sm:px-6">
-        <div
-          role="group"
-          aria-label="Topology nodes"
-          class="flex flex-wrap items-center gap-2"
-        >
-          ${chipsMarkup}
-        </div>
-
-        <section
-          data-topology-inspector
-          aria-live="polite"
-          class="rounded-xl border border-slate-800/80 bg-slate-950/70 p-4"
-        >
-          <div class="flex flex-wrap items-start justify-between gap-3">
-            <div class="space-y-1">
-              <div class="flex flex-wrap items-center gap-2">
-                <span
-                  data-inspector-badge
-                  class="rounded-full border px-2.5 py-0.5 font-mono text-[11px]"
-                ></span>
-                <span
-                  data-inspector-status
-                  class="rounded-full border border-slate-800 bg-slate-900/80 px-2 py-0.5 font-mono text-[11px] text-slate-400"
-                ></span>
-              </div>
-              <h3 data-inspector-title class="text-base font-semibold text-white"></h3>
-              <p data-inspector-role class="font-mono text-xs text-slate-400"></p>
-            </div>
-            <div data-inspector-link-slot></div>
+      <div class="px-4 sm:px-5 py-4 border-t border-[#232c30] bg-[#111517] space-y-1.5">
+        <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
+          <div class="flex items-center gap-2.5">
+            <span data-topo-icon class="inline-flex items-center"></span>
+            <span data-topo-badge class="text-[#2dd4bf] font-semibold tracking-wide"></span>
+            <span class="text-[#232c30]">·</span>
+            <span data-topo-title class="text-[#f1f4f5] font-medium text-xs sm:text-sm"></span>
           </div>
-          <p data-inspector-description class="mt-2.5 text-sm leading-relaxed text-slate-300"></p>
-          <div data-inspector-links class="mt-3 flex flex-wrap gap-1.5"></div>
-        </section>
+          <div data-topo-action></div>
+        </div>
+        <p data-topo-desc class="text-xs sm:text-sm text-[#c5cfd4] leading-relaxed"></p>
       </div>
     </div>
   `;
 
-  const rootEl = container.querySelector<HTMLElement>('[data-topology-root]');
-  const canvas = container.querySelector<HTMLCanvasElement>('[data-topology-canvas]');
-  const pulseButton = container.querySelector<HTMLButtonElement>('[data-topology-pulse]');
-  const chipButtons = Array.from(
-    container.querySelectorAll<HTMLButtonElement>('[data-topology-chip]'),
-  );
-  const badgeEl = container.querySelector<HTMLElement>('[data-inspector-badge]');
-  const statusEl = container.querySelector<HTMLElement>('[data-inspector-status]');
-  const titleEl = container.querySelector<HTMLElement>('[data-inspector-title]');
-  const roleEl = container.querySelector<HTMLElement>('[data-inspector-role]');
-  const descriptionEl = container.querySelector<HTMLElement>('[data-inspector-description]');
-  const linkSlotEl = container.querySelector<HTMLElement>('[data-inspector-link-slot]');
-  const connectedLinksEl = container.querySelector<HTMLElement>('[data-inspector-links]');
+  const canvas = container.querySelector<HTMLCanvasElement>('[data-topo-canvas]');
+  const iconEl = container.querySelector<HTMLElement>('[data-topo-icon]');
+  const badgeEl = container.querySelector<HTMLElement>('[data-topo-badge]');
+  const titleEl = container.querySelector<HTMLElement>('[data-topo-title]');
+  const descEl = container.querySelector<HTMLElement>('[data-topo-desc]');
+  const actionEl = container.querySelector<HTMLElement>('[data-topo-action]');
+  const logoImages = preloadServiceLogos();
 
-  const rotation = { yaw: 0.35, pitch: -0.22 };
-  const viewport = { width: DEFAULT_WIDTH, height: DEFAULT_HEIGHT };
-  let projected: ProjectedNode[] = [];
-  const packets: TopologyPacket[] = createAmbientPackets(edges);
+  let activeId = initialNode.id;
+  let hoveredId: string | null = null;
+  let yaw = 0.42;
+  let pitch = 0.22;
+  let targetYaw = 0.42;
+  let targetPitch = 0.22;
+  let dragging = false;
+  let dragDistance = 0;
+  let lastX = 0;
+  let lastY = 0;
+  let width = 760;
+  let height = 520;
+  let lastProjected: ProjectedNode[] = projectTopology(nodes, { width, height }, { yaw, pitch });
 
-  const reducedMotion =
-    typeof window.matchMedia === 'function' &&
-    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  let packets: Packet[] = edges.map((edge, idx) => ({
+    edge,
+    t: (idx * 0.17) % 1,
+    speed: 0.005 + (idx % 3) * 0.0015,
+    bright: false,
+  }));
 
-  const syncDataset = (): void => {
-    if (canvas) {
-      canvas.dataset['yaw'] = rotation.yaw.toFixed(3);
-      canvas.dataset['pitch'] = rotation.pitch.toFixed(3);
+  function pulseEdgePackets(nodeId: string): void {
+    for (const edge of edges) {
+      if (edge[0] === nodeId || edge[1] === nodeId) {
+        packets.push({ edge, t: 0, speed: 0.018, bright: true });
+      }
     }
-    if (rootEl) {
-      rootEl.dataset['activePackets'] = String(packets.length);
+    if (packets.length > 36) {
+      packets = packets.slice(-24);
     }
-  };
+  }
 
-  const updateInspector = (): void => {
-    const selected = selectedNodeId !== null ? (nodeById.get(selectedNodeId) ?? null) : null;
-
-    for (const chip of chipButtons) {
-      const isSelected = chip.dataset['topologyChip'] === selectedNodeId;
-      chip.setAttribute('aria-pressed', isSelected ? 'true' : 'false');
-    }
-
-    if (!selected) {
-      if (badgeEl) badgeEl.textContent = 'No node selected';
-      if (statusEl) statusEl.textContent = '';
-      if (titleEl) titleEl.textContent = 'Empty Topology';
-      if (roleEl) roleEl.textContent = '';
-      if (descriptionEl) descriptionEl.textContent = 'No services are configured in this graph.';
-      if (linkSlotEl) linkSlotEl.innerHTML = '';
-      if (connectedLinksEl) connectedLinksEl.innerHTML = '';
+  function selectNode(id: string, emitPulse = true): void {
+    const found = nodes.find((n) => n.id === id);
+    if (!found) {
       return;
     }
-
-    const palette = KIND_PALETTES[selected.kind];
-    if (badgeEl) {
-      badgeEl.textContent = getExposureLabel(selected);
-      badgeEl.className = `rounded-full border px-2.5 py-0.5 font-mono text-[11px] ${palette.badgeClass}`;
+    const changed = activeId !== found.id;
+    activeId = found.id;
+    if (iconEl) {
+      iconEl.innerHTML = renderServiceLogo(found.icon, 'w-5 h-5');
     }
-    if (statusEl) {
-      statusEl.textContent = `${selected.kind} · ${selected.status}`;
+    if (badgeEl) {
+      badgeEl.textContent = found.badge;
     }
     if (titleEl) {
-      titleEl.textContent = selected.label;
+      titleEl.textContent = found.title;
     }
-    if (roleEl) {
-      roleEl.textContent = selected.role;
+    if (descEl) {
+      descEl.textContent = found.description;
     }
-    if (descriptionEl) {
-      descriptionEl.textContent = selected.description;
-    }
-
-    if (linkSlotEl) {
-      linkSlotEl.innerHTML = '';
-      if (selected.publicUrl) {
-        const anchor = document.createElement('a');
-        anchor.href = selected.publicUrl;
-        anchor.target = '_blank';
-        anchor.rel = 'noopener noreferrer';
-        anchor.dataset['inspectorLink'] = 'true';
-        anchor.className =
-          'inline-flex items-center gap-1 rounded-full border border-sky-400/40 bg-sky-400/15 px-3 py-1 font-mono text-xs text-sky-200 transition hover:bg-sky-400/25';
-        anchor.textContent = `${selected.publicUrl.replace(/^https?:\/\//, '')} ↗`;
-        linkSlotEl.append(anchor);
+    if (actionEl) {
+      if (found.publicUrl && found.publicLabel) {
+        actionEl.innerHTML = `<a href="${escapeHtml(found.publicUrl)}" target="_blank" rel="noreferrer" class="text-[#2dd4bf] hover:text-[#f1f4f5] hover:underline">${escapeHtml(found.publicLabel)}</a>`;
+      } else {
+        actionEl.innerHTML = `<span class="text-[#85939a]">${escapeHtml(found.statusNote)}</span>`;
       }
     }
-
-    if (connectedLinksEl) {
-      const relatedEdges = edges.filter(
-        (edge) => edge.from === selected.id || edge.to === selected.id,
-      );
-      connectedLinksEl.innerHTML = relatedEdges
-        .map((edge) => {
-          const peerId = edge.from === selected.id ? edge.to : edge.from;
-          const peerLabel = nodeById.get(peerId)?.label ?? peerId;
-          return `<span class="rounded-full border border-slate-800 bg-slate-900/70 px-2.5 py-0.5 font-mono text-[11px] text-slate-300">${escapeHtml(edge.protocol)} &rarr; ${escapeHtml(peerLabel)}</span>`;
-        })
-        .join('');
+    if (emitPulse && changed) {
+      pulseEdgePackets(found.id);
     }
-  };
+  }
 
-  const injectPulse = (focusNodeId: string | null, broadcastAll: boolean): void => {
-    if (edges.length === 0) {
-      return;
-    }
+  selectNode(initialNode.id, false);
 
-    for (let index = 0; index < edges.length; index += 1) {
-      const edge = edges[index];
-      if (!edge) continue;
+  let ctx: CanvasRenderingContext2D | null = null;
+  try {
+    ctx = canvas?.getContext('2d') ?? null;
+  } catch {
+    ctx = null;
+  }
 
-      const isConnected =
-        focusNodeId !== null && (edge.from === focusNodeId || edge.to === focusNodeId);
-
-      if (!broadcastAll && !isConnected) {
-        continue;
-      }
-
-      if (packets.length >= MAX_PACKETS) {
-        break;
-      }
-
-      const direction: 1 | -1 = focusNodeId !== null && edge.to === focusNodeId ? -1 : 1;
-      packets.push({
-        edgeIndex: index,
-        progress: 0,
-        speed: isConnected ? 0.95 : 0.72,
-        direction,
-        highVisibility: true,
-        color: isConnected ? '#f8fafc' : '#38bdf8',
-      });
-    }
-
-    syncDataset();
-  };
-
-  const selectNode = (nodeId: string, emitSubtlePulse: boolean): void => {
-    if (!nodeById.has(nodeId)) {
-      return;
-    }
-    selectedNodeId = nodeId;
-    updateInspector();
-    if (emitSubtlePulse) {
-      injectPulse(nodeId, false);
-    }
-  };
-
-  const updateViewportSize = (): void => {
+  function resize(): void {
     if (!canvas) {
+      return;
+    }
+    const parentRect = canvas.parentElement?.getBoundingClientRect();
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    width = parentRect && parentRect.width > 0 ? parentRect.width : 760;
+    height = parentRect && parentRect.height > 0 ? parentRect.height : 520;
+    if (ctx) {
+      canvas.width = Math.floor(width * dpr);
+      canvas.height = Math.floor(height * dpr);
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+    lastProjected = projectTopology(nodes, { width, height }, { yaw, pitch });
+  }
+
+  const onMouseDown = (e: MouseEvent): void => {
+    dragging = true;
+    dragDistance = 0;
+    lastX = e.clientX;
+    lastY = e.clientY;
+  };
+  const onMouseUp = (): void => {
+    dragging = false;
+  };
+  const onWindowMove = (e: MouseEvent): void => {
+    if (!dragging) {
+      return;
+    }
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    dragDistance += Math.hypot(dx, dy);
+    targetYaw += dx * 0.007;
+    targetPitch = Math.max(-0.95, Math.min(0.95, targetPitch + dy * 0.007));
+    lastX = e.clientX;
+    lastY = e.clientY;
+  };
+  const onCanvasHover = (e: MouseEvent): void => {
+    if (!canvas || dragging) {
       return;
     }
     const rect = canvas.getBoundingClientRect();
-    viewport.width = rect.width > 0 ? rect.width : DEFAULT_WIDTH;
-    viewport.height = rect.height > 0 ? rect.height : DEFAULT_HEIGHT;
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const targetWidth = Math.round(viewport.width * dpr);
-    const targetHeight = Math.round(viewport.height * dpr);
-    if (canvas.width !== targetWidth || canvas.height !== targetHeight) {
-      canvas.width = targetWidth;
-      canvas.height = targetHeight;
+    const hit = hitTestNode(lastProjected, e.clientX - rect.left, e.clientY - rect.top);
+    hoveredId = hit?.id ?? null;
+    if (hit) {
+      selectNode(hit.id);
+      canvas.style.cursor = hit.publicUrl ? 'pointer' : 'grab';
+    } else {
+      canvas.style.cursor = 'grab';
+    }
+  };
+  const onCanvasLeave = (): void => {
+    hoveredId = null;
+    if (canvas) {
+      canvas.style.cursor = 'grab';
+    }
+  };
+  const onCanvasClick = (e: MouseEvent): void => {
+    if (!canvas || dragDistance >= 6) {
+      return;
+    }
+    const rect = canvas.getBoundingClientRect();
+    const hit = hitTestNode(lastProjected, e.clientX - rect.left, e.clientY - rect.top);
+    if (!hit) {
+      return;
+    }
+    selectNode(hit.id);
+    if (hit.publicUrl) {
+      openUrl(hit.publicUrl);
     }
   };
 
-  const drawFrame = (): void => {
-    updateViewportSize();
-    projected = projectTopology(nodes, viewport, rotation);
-    syncDataset();
+  canvas?.addEventListener('mousedown', onMouseDown);
+  canvas?.addEventListener('mousemove', onCanvasHover);
+  canvas?.addEventListener('mouseleave', onCanvasLeave);
+  canvas?.addEventListener('click', onCanvasClick);
+  window.addEventListener('mouseup', onMouseUp);
+  window.addEventListener('mousemove', onWindowMove);
+  window.addEventListener('resize', resize);
 
-    if (!canvas) {
-      return;
-    }
-    const ctx = canvas.getContext('2d');
+  resize();
+
+  let rafId = 0;
+  function render(): void {
     if (!ctx) {
       return;
     }
-
-    const dpr = canvas.width / Math.max(1, viewport.width);
-    ctx.save();
-    ctx.scale(dpr, dpr);
-
-    // Clear with subtle radial obsidian backdrop
-    ctx.clearRect(0, 0, viewport.width, viewport.height);
-    const bgGrad = ctx.createRadialGradient(
-      viewport.width * 0.5,
-      viewport.height * 0.48,
-      20,
-      viewport.width * 0.5,
-      viewport.height * 0.5,
-      Math.max(viewport.width, viewport.height) * 0.65,
-    );
-    bgGrad.addColorStop(0, 'rgba(56, 189, 248, 0.08)');
-    bgGrad.addColorStop(0.55, 'rgba(15, 23, 42, 0.25)');
-    bgGrad.addColorStop(1, 'rgba(4, 7, 15, 0)');
-    ctx.fillStyle = bgGrad;
-    ctx.fillRect(0, 0, viewport.width, viewport.height);
-
-    // Faint equatorial reference ellipse
-    ctx.save();
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.1)';
-    ctx.lineWidth = 1;
-    const eqRadiusX = Math.min(viewport.width, viewport.height) * 0.38;
-    const eqRadiusY =
-      Math.min(viewport.width, viewport.height) *
-      0.16 *
-      Math.max(0.25, Math.abs(Math.cos(rotation.pitch)));
-    ctx.beginPath();
-    if (typeof ctx.ellipse === 'function') {
-      ctx.ellipse(
-        viewport.width * 0.5,
-        viewport.height * 0.5,
-        eqRadiusX,
-        eqRadiusY,
-        0,
-        0,
-        Math.PI * 2,
-      );
-    } else if (eqRadiusX > 0 && eqRadiusY > 0) {
-      ctx.translate(viewport.width * 0.5, viewport.height * 0.5);
-      ctx.scale(1, eqRadiusY / eqRadiusX);
-      ctx.arc(0, 0, eqRadiusX, 0, Math.PI * 2);
+    if (!dragging && hoveredId === null) {
+      targetYaw += 0.0022;
     }
-    ctx.stroke();
-    ctx.restore();
+    yaw += (targetYaw - yaw) * 0.08;
+    pitch += (targetPitch - pitch) * 0.08;
 
-    const projectedById = new Map<string, ProjectedNode>(
-      projected.map((item) => [item.node.id, item]),
-    );
+    ctx.clearRect(0, 0, width, height);
 
-    // Draw edges
-    for (const edge of edges) {
-      const from = projectedById.get(edge.from);
-      const to = projectedById.get(edge.to);
-      if (!from || !to) continue;
+    lastProjected = projectTopology(nodes, { width, height }, { yaw, pitch });
+    const byId = new Map<string, ProjectedNode>();
+    for (const p of lastProjected) {
+      byId.set(p.node.id, p);
+    }
 
-      const isSelectedEdge =
-        selectedNodeId !== null && (edge.from === selectedNodeId || edge.to === selectedNodeId);
-
+    for (const [a, b] of edges) {
+      const pa = byId.get(a);
+      const pb = byId.get(b);
+      if (!pa || !pb) {
+        continue;
+      }
+      const isHighlighted = a === activeId || b === activeId;
+      ctx.strokeStyle = isHighlighted ? 'rgba(45, 212, 191, 0.52)' : 'rgba(133, 147, 154, 0.18)';
+      ctx.lineWidth = isHighlighted ? 1.7 : 1;
       ctx.beginPath();
-      ctx.moveTo(from.x, from.y);
-      ctx.lineTo(to.x, to.y);
-      ctx.strokeStyle = isSelectedEdge ? 'rgba(56, 189, 248, 0.65)' : 'rgba(148, 163, 184, 0.22)';
-      ctx.lineWidth = isSelectedEdge ? 1.8 : 1.1;
+      ctx.moveTo(pa.screenX, pa.screenY);
+      ctx.lineTo(pb.screenX, pb.screenY);
       ctx.stroke();
     }
 
-    // Draw animated packets
-    for (const packet of packets) {
-      const edge = edges[packet.edgeIndex];
-      if (!edge) continue;
-      const from = projectedById.get(edge.from);
-      const to = projectedById.get(edge.to);
-      if (!from || !to) continue;
-
-      const t = packet.direction === 1 ? packet.progress : 1 - packet.progress;
-      const px = from.x + (to.x - from.x) * t;
-      const py = from.y + (to.y - from.y) * t;
-      const packetRadius = packet.highVisibility ? 4.2 : 2.2;
-
-      if (packet.highVisibility) {
-        const trailT = clamp(t - packet.direction * 0.09, 0, 1);
-        const tx = from.x + (to.x - from.x) * trailT;
-        const ty = from.y + (to.y - from.y) * trailT;
-
-        ctx.beginPath();
-        ctx.moveTo(tx, ty);
-        ctx.lineTo(px, py);
-        ctx.strokeStyle = 'rgba(125, 211, 252, 0.85)';
-        ctx.lineWidth = 2.6;
-        ctx.stroke();
-
-        const halo = ctx.createRadialGradient(px, py, 0, px, py, 14);
-        halo.addColorStop(0, 'rgba(248, 250, 252, 0.95)');
-        halo.addColorStop(0.4, 'rgba(56, 189, 248, 0.65)');
-        halo.addColorStop(1, 'rgba(56, 189, 248, 0)');
-        ctx.fillStyle = halo;
-        ctx.beginPath();
-        ctx.arc(px, py, 14, 0, Math.PI * 2);
-        ctx.fill();
+    for (const pk of packets) {
+      pk.t += pk.speed;
+      if (pk.t > 1) {
+        pk.t = 0;
+        pk.bright = false;
       }
-
-      ctx.fillStyle = packet.color;
+      const pa = byId.get(pk.edge[0]);
+      const pb = byId.get(pk.edge[1]);
+      if (!pa || !pb) {
+        continue;
+      }
+      const px = pa.screenX + (pb.screenX - pa.screenX) * pk.t;
+      const py = pa.screenY + (pb.screenY - pa.screenY) * pk.t;
+      ctx.fillStyle = pk.bright ? '#99f6e4' : '#14b8a6';
       ctx.beginPath();
-      ctx.arc(px, py, packetRadius, 0, Math.PI * 2);
+      ctx.arc(px, py, pk.bright ? 2.9 : 1.9, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Draw nodes back-to-front (projected is already depth-sorted)
-    for (const item of projected) {
-      const { node, x, y, radius } = item;
-      const palette = KIND_PALETTES[node.kind];
-      const isSelected = node.id === selectedNodeId;
-      const isHovered = node.id === hoveredNodeId;
+    for (const p of lastProjected) {
+      const isSelected = p.node.id === activeId;
+      const isHovered = p.node.id === hoveredId;
+      const orbR = isHovered ? p.screenRadius * 1.12 : p.screenRadius;
 
-      // Outer glow
-      const glowRadius = radius * (isSelected ? 3.2 : isHovered ? 2.6 : 2.1);
-      const glow = ctx.createRadialGradient(x, y, radius * 0.2, x, y, glowRadius);
-      glow.addColorStop(0, palette.glow);
-      glow.addColorStop(1, 'rgba(5, 7, 13, 0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(x, y, glowRadius, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Selection ring
-      if (isSelected) {
-        ctx.strokeStyle = '#e0f2fe';
-        ctx.lineWidth = 1.6;
+      if (isSelected || isHovered) {
+        const glowRadius = orbR * 2.1;
+        const glow = ctx.createRadialGradient(
+          p.screenX,
+          p.screenY,
+          orbR * 0.5,
+          p.screenX,
+          p.screenY,
+          glowRadius,
+        );
+        glow.addColorStop(0, 'rgba(45, 212, 191, 0.28)');
+        glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        ctx.fillStyle = glow;
         ctx.beginPath();
-        ctx.arc(x, y, radius + 4.5, 0, Math.PI * 2);
-        ctx.stroke();
+        ctx.arc(p.screenX, p.screenY, glowRadius, 0, Math.PI * 2);
+        ctx.fill();
       }
 
-      // Node core
-      ctx.fillStyle = palette.fill;
+      ctx.fillStyle = '#111517';
       ctx.beginPath();
-      ctx.arc(x, y, radius, 0, Math.PI * 2);
+      ctx.arc(p.screenX, p.screenY, orbR, 0, Math.PI * 2);
       ctx.fill();
 
-      // Subtle specular center
-      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.strokeStyle = isSelected || isHovered ? '#2dd4bf' : '#2d393e';
+      ctx.lineWidth = isSelected || isHovered ? 2 : 1.3;
       ctx.beginPath();
-      ctx.arc(x - radius * 0.28, y - radius * 0.28, radius * 0.32, 0, Math.PI * 2);
-      ctx.fill();
+      ctx.arc(p.screenX, p.screenY, orbR, 0, Math.PI * 2);
+      ctx.stroke();
 
-      // Label pill for legibility
-      ctx.font = `${isSelected ? '600 ' : ''}11px ui-monospace, SFMono-Regular, Menlo, monospace`;
+      const img = logoImages.get(p.node.icon);
+      if (img && img.complete && img.naturalWidth > 0) {
+        const box = orbR * 1.24;
+        const aspect = img.naturalWidth / img.naturalHeight;
+        const drawW = aspect >= 1 ? box : box * aspect;
+        const drawH = aspect >= 1 ? box / aspect : box;
+        ctx.drawImage(img, p.screenX - drawW / 2, p.screenY - drawH / 2, drawW, drawH);
+      }
+
+      ctx.font = '500 12px "JetBrains Mono", ui-monospace, monospace';
+      ctx.fillStyle = isSelected || isHovered ? '#f1f4f5' : '#85939a';
       ctx.textAlign = 'center';
-      ctx.textBaseline = 'top';
-      const labelY = y + radius + 7;
-      const metrics = ctx.measureText(node.label);
-      const pillW = metrics.width + 10;
-      const pillH = 16;
-
-      ctx.fillStyle = isSelected ? 'rgba(14, 116, 144, 0.45)' : 'rgba(5, 7, 13, 0.72)';
-      if (typeof ctx.roundRect === 'function') {
-        ctx.beginPath();
-        ctx.roundRect(x - pillW * 0.5, labelY - 2, pillW, pillH, 4);
-        ctx.fill();
-      } else {
-        ctx.fillRect(x - pillW * 0.5, labelY - 2, pillW, pillH);
-      }
-
-      ctx.fillStyle = isSelected ? '#f0f9ff' : '#cbd5e1';
-      ctx.fillText(node.label, x, labelY);
+      const label = isHovered && p.node.publicUrl ? `${p.node.label} ↗` : p.node.label;
+      ctx.fillText(label, p.screenX, p.screenY - orbR - 10);
     }
 
-    ctx.restore();
-  };
-
-  // Pointer drag and hit-test state
-  let isDragging = false;
-  let didDrag = false;
-  let dragStartX = 0;
-  let dragStartY = 0;
-  let dragStartYaw = rotation.yaw;
-  let dragStartPitch = rotation.pitch;
-
-  const toCanvasPoint = (event: Event): { x: number; y: number } => {
-    const { clientX, clientY } = getEventClientCoords(event);
-    if (!canvas) {
-      return { x: clientX, y: clientY };
-    }
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: clientX - rect.left,
-      y: clientY - rect.top,
-    };
-  };
-
-  const onPointerDown = (event: Event): void => {
-    const { clientX, clientY } = getEventClientCoords(event);
-    isDragging = true;
-    didDrag = false;
-    dragStartX = clientX;
-    dragStartY = clientY;
-    dragStartYaw = rotation.yaw;
-    dragStartPitch = rotation.pitch;
-
-    const pointerId = (event as Partial<PointerEvent>).pointerId;
-    if (canvas && typeof pointerId === 'number' && typeof canvas.setPointerCapture === 'function') {
-      try {
-        canvas.setPointerCapture(pointerId);
-      } catch {
-        // Synthetic pointer events in tests may not have an active pointerId.
-      }
-    }
-  };
-
-  const onPointerMove = (event: Event): void => {
-    if (isDragging) {
-      const { clientX, clientY } = getEventClientCoords(event);
-      const dx = clientX - dragStartX;
-      const dy = clientY - dragStartY;
-      if (dx * dx + dy * dy > DRAG_THRESHOLD_SQ) {
-        didDrag = true;
-      }
-      rotation.yaw = dragStartYaw + dx * DRAG_SENSITIVITY;
-      rotation.pitch = clamp(dragStartPitch + dy * DRAG_SENSITIVITY, -MAX_PITCH, MAX_PITCH);
-      drawFrame();
-      return;
-    }
-
-    if (canvas && event.target === canvas) {
-      const point = toCanvasPoint(event);
-      const hit = hitTestNode(projected, point.x, point.y);
-      hoveredNodeId = hit?.id ?? null;
-      canvas.style.cursor = hit ? 'pointer' : 'grab';
-    }
-  };
-
-  const onPointerUp = (event: Event): void => {
-    if (!isDragging) {
-      return;
-    }
-    isDragging = false;
-
-    const pointerId = (event as Partial<PointerEvent>).pointerId;
-    if (
-      canvas &&
-      typeof pointerId === 'number' &&
-      typeof canvas.releasePointerCapture === 'function'
-    ) {
-      try {
-        canvas.releasePointerCapture(pointerId);
-      } catch {
-        // Ignore if pointer capture was not active.
-      }
-    }
-  };
-
-  const onCanvasClick = (event: Event): void => {
-    if (didDrag) {
-      didDrag = false;
-      return;
-    }
-    const point = toCanvasPoint(event);
-    const hit = hitTestNode(projected, point.x, point.y);
-    if (hit) {
-      selectNode(hit.id, true);
-    }
-  };
-
-  const onChipClick = (event: Event): void => {
-    const target = event.currentTarget;
-    if (target instanceof HTMLButtonElement && target.dataset['topologyChip']) {
-      selectNode(target.dataset['topologyChip'], true);
-    }
-  };
-
-  const onPulseClick = (): void => {
-    pulseCount += 1;
-    if (pulseButton) {
-      pulseButton.dataset['pulseCount'] = String(pulseCount);
-    }
-    injectPulse(selectedNodeId, true);
-    drawFrame();
-  };
-
-  const onResize = (): void => {
-    updateViewportSize();
-    drawFrame();
-  };
-
-  // Attach listeners
-  canvas?.addEventListener('pointerdown', onPointerDown);
-  canvas?.addEventListener('pointermove', onPointerMove);
-  canvas?.addEventListener('click', onCanvasClick);
-  window.addEventListener('pointermove', onPointerMove);
-  window.addEventListener('pointerup', onPointerUp);
-  window.addEventListener('pointercancel', onPointerUp);
-  window.addEventListener('resize', onResize);
-  pulseButton?.addEventListener('click', onPulseClick);
-  for (const chip of chipButtons) {
-    chip.addEventListener('click', onChipClick);
+    rafId = window.requestAnimationFrame(render);
   }
 
-  let resizeObserver: ResizeObserver | null = null;
-  if (canvas && typeof ResizeObserver !== 'undefined') {
-    resizeObserver = new ResizeObserver(() => {
-      updateViewportSize();
-      drawFrame();
-    });
-    resizeObserver.observe(canvas);
+  if (ctx) {
+    rafId = window.requestAnimationFrame(render);
   }
-
-  // Initial render and animation loop
-  updateInspector();
-  updateViewportSize();
-  drawFrame();
-
-  let disposed = false;
-  let rafId: number | null = null;
-  let lastTimestamp: number | null = null;
-
-  const tick = (timestamp: number): void => {
-    if (disposed) {
-      return;
-    }
-
-    const dt = lastTimestamp === null ? 0.016 : clamp((timestamp - lastTimestamp) / 1000, 0, 0.05);
-    lastTimestamp = timestamp;
-
-    if (!isDragging && !reducedMotion) {
-      rotation.yaw += AUTO_ORBIT_SPEED * dt;
-    }
-
-    for (let i = packets.length - 1; i >= 0; i -= 1) {
-      const packet = packets[i];
-      if (!packet) continue;
-      packet.progress += packet.speed * dt;
-      if (packet.progress >= 1) {
-        if (packet.highVisibility) {
-          packets.splice(i, 1);
-        } else {
-          packet.progress %= 1;
-        }
-      }
-    }
-
-    drawFrame();
-    rafId = window.requestAnimationFrame(tick);
-  };
-
-  rafId = window.requestAnimationFrame(tick);
 
   return () => {
-    if (disposed) {
-      return;
-    }
-    disposed = true;
-
-    if (rafId !== null) {
-      window.cancelAnimationFrame(rafId);
-      rafId = null;
-    }
-
-    resizeObserver?.disconnect();
-    canvas?.removeEventListener('pointerdown', onPointerDown);
-    canvas?.removeEventListener('pointermove', onPointerMove);
+    window.cancelAnimationFrame(rafId);
+    canvas?.removeEventListener('mousedown', onMouseDown);
+    canvas?.removeEventListener('mousemove', onCanvasHover);
+    canvas?.removeEventListener('mouseleave', onCanvasLeave);
     canvas?.removeEventListener('click', onCanvasClick);
-    window.removeEventListener('pointermove', onPointerMove);
-    window.removeEventListener('pointerup', onPointerUp);
-    window.removeEventListener('pointercancel', onPointerUp);
-    window.removeEventListener('resize', onResize);
-    pulseButton?.removeEventListener('click', onPulseClick);
-    for (const chip of chipButtons) {
-      chip.removeEventListener('click', onChipClick);
-    }
-
-    container.innerHTML = '';
+    window.removeEventListener('mouseup', onMouseUp);
+    window.removeEventListener('mousemove', onWindowMove);
+    window.removeEventListener('resize', resize);
   };
 }

@@ -5,3 +5,4 @@ package-lock.json
 .claude/
 .agents/
 .cocoindex_code/
+public/logos/

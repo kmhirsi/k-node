@@ -1,42 +1,83 @@
-export type DemoMountFn = (container: HTMLElement) => (() => void) | void;
+import { DEMO_H, DEMO_W, type DemoFactory, type DemoSurface } from './surface';
+
+export type DemoCleanup = () => void;
 
 export interface DemoRegistry {
-  readonly register: (demoId: string, mount: DemoMountFn) => void;
-  readonly get: (demoId: string) => DemoMountFn | undefined;
-  readonly has: (demoId: string) => boolean;
-  readonly list: () => readonly string[];
+  register(demoId: string, factory: DemoFactory): void;
+  has(demoId: string): boolean;
+  /** Creates a canvas-backed surface (used as a texture on the 3D cards). */
+  create(demoId: string): DemoSurface | null;
+  /** Mounts the surface into a plain DOM container (no-WebGL fallback). */
+  mount(demoId: string, container: HTMLElement): DemoCleanup;
 }
 
-export function createDemoRegistry(initial?: Readonly<Record<string, DemoMountFn>>): DemoRegistry {
-  const entries = new Map<string, DemoMountFn>();
+export function createDemoRegistry(): DemoRegistry {
+  const entries = new Map<string, DemoFactory>();
 
-  if (initial) {
-    for (const [demoId, mount] of Object.entries(initial)) {
-      entries.set(demoId, mount);
-    }
+  function create(demoId: string): DemoSurface | null {
+    return entries.get(demoId)?.() ?? null;
   }
 
   return {
-    register(demoId: string, mount: DemoMountFn): void {
-      entries.set(demoId, mount);
-    },
-    get(demoId: string): DemoMountFn | undefined {
-      return entries.get(demoId);
+    register(demoId: string, factory: DemoFactory): void {
+      entries.set(demoId, factory);
     },
     has(demoId: string): boolean {
       return entries.has(demoId);
     },
-    list(): readonly string[] {
-      return Array.from(entries.keys());
+    create,
+    mount(demoId: string, container: HTMLElement): DemoCleanup {
+      const surface = create(demoId);
+      if (!surface) {
+        container.innerHTML = `
+          <div class="rounded bg-[#0a0c0d] border border-[#232c30] p-4 text-center font-mono text-xs text-[#85939a]">
+            Interactive demo slot ready (${demoId})
+          </div>
+        `;
+        return () => {};
+      }
+
+      const canvas = surface.canvas;
+      canvas.className = 'w-full h-auto block rounded border border-[#232c30]';
+      canvas.style.aspectRatio = `${DEMO_W} / ${DEMO_H}`;
+      container.replaceChildren(canvas);
+
+      const toLogical = (e: MouseEvent): { x: number; y: number } => {
+        const rect = canvas.getBoundingClientRect();
+        return {
+          x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * DEMO_W,
+          y: ((e.clientY - rect.top) / Math.max(1, rect.height)) * DEMO_H,
+        };
+      };
+      const onMove = (e: MouseEvent): void => {
+        const p = toLogical(e);
+        surface.pointer(p.x, p.y, 'move');
+      };
+      const onClick = (e: MouseEvent): void => {
+        const p = toLogical(e);
+        surface.pointer(p.x, p.y, 'click');
+      };
+      const onLeave = (): void => {
+        surface.pointer(0, 0, 'leave');
+      };
+      canvas.addEventListener('mousemove', onMove);
+      canvas.addEventListener('click', onClick);
+      canvas.addEventListener('mouseleave', onLeave);
+
+      let rafId = 0;
+      const loop = (t: number): void => {
+        surface.update(t);
+        rafId = window.requestAnimationFrame(loop);
+      };
+      rafId = window.requestAnimationFrame(loop);
+
+      return () => {
+        window.cancelAnimationFrame(rafId);
+        canvas.removeEventListener('mousemove', onMove);
+        canvas.removeEventListener('click', onClick);
+        canvas.removeEventListener('mouseleave', onLeave);
+        surface.dispose();
+      };
     },
   };
-}
-
-export function registerDemo(
-  registry: DemoRegistry,
-  demoId: string,
-  mount: DemoMountFn,
-): DemoRegistry {
-  registry.register(demoId, mount);
-  return registry;
 }

@@ -1,8 +1,7 @@
 services:
   k-node:
-    build:
-      context: .
-      dockerfile: Dockerfile
+    build: .
+    container_name: k-node-web
+    restart: unless-stopped
     ports:
       - '127.0.0.1:8085:8085'
-    restart: unless-stopped

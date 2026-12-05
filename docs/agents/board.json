@@ -35,6 +35,7 @@
     "slots": 2,
     "testFile": "(^|/)(test_[^/]+|[^/]+_test)\\.\\w+$|\\.(test|spec)\\.\\w+$",
     "checks": ["npm run check", "npm test", "npm run build"],
-    "install": "npm ci"
+    "install": "npm ci",
+    "provider": "antigravity"
   }
 }

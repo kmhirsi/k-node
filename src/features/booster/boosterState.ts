@@ -1,85 +1,82 @@
-export const TEAR_DRAG_THRESHOLD_PX = 45;
+export type DeckViewMode = 'stack' | 'spread';
 
-export interface BoosterState {
+interface BoosterSnapshot {
   readonly isOpen: boolean;
-  readonly phase: 'sealed' | 'opened';
-  readonly flippedCardIds: ReadonlySet<string>;
+  readonly viewMode: DeckViewMode;
+  readonly activeIndex: number;
+  readonly cardCount: number;
+  readonly viewedIndices: ReadonlySet<number>;
+  readonly flippedIds: ReadonlySet<string>;
 }
 
 export interface BoosterController {
-  open(): BoosterState;
-  reseal(): BoosterState;
-  toggleFlip(cardId: string): BoosterState;
-  isFlipped(cardId: string): boolean;
-  getState(): BoosterState;
-  subscribe(listener: (state: BoosterState) => void): () => void;
+  open(): void;
+  reseal(): void;
+  nextCard(): number;
+  prevCard(): number;
+  selectCard(index: number): number;
+  setViewMode(mode: DeckViewMode): void;
+  toggleFlip(cardId: string): boolean;
+  getState(): BoosterSnapshot;
 }
 
-export function shouldOpenFromTearDrag(deltaX: number): boolean {
-  return Math.abs(deltaX) > TEAR_DRAG_THRESHOLD_PX;
-}
-
-export function createBoosterController(): BoosterController {
+export function createBoosterController(cardCount = 4): BoosterController {
+  const safeCount = Math.max(1, cardCount);
   let isOpen = false;
+  let viewMode: DeckViewMode = 'stack';
+  let activeIndex = 0;
+  const viewedIndices = new Set<number>();
   const flipped = new Set<string>();
-  const listeners = new Set<(state: BoosterState) => void>();
 
-  const snapshot = (): BoosterState => ({
-    isOpen,
-    phase: isOpen ? 'opened' : 'sealed',
-    flippedCardIds: new Set(flipped),
-  });
-
-  const emit = (): BoosterState => {
-    const next = snapshot();
-    for (const listener of listeners) {
-      listener(next);
-    }
-    return next;
-  };
+  function setIndex(index: number): number {
+    activeIndex = ((index % safeCount) + safeCount) % safeCount;
+    viewedIndices.add(activeIndex);
+    return activeIndex;
+  }
 
   return {
-    open(): BoosterState {
-      if (isOpen) {
-        return snapshot();
-      }
+    open(): void {
       isOpen = true;
-      return emit();
+      viewMode = 'stack';
+      activeIndex = 0;
+      viewedIndices.clear();
+      viewedIndices.add(0);
     },
-
-    reseal(): BoosterState {
-      if (!isOpen && flipped.size === 0) {
-        return snapshot();
-      }
+    reseal(): void {
       isOpen = false;
+      viewMode = 'stack';
+      activeIndex = 0;
+      viewedIndices.clear();
       flipped.clear();
-      return emit();
     },
-
-    toggleFlip(cardId: string): BoosterState {
-      if (!isOpen) {
-        return snapshot();
-      }
+    nextCard(): number {
+      return setIndex(activeIndex + 1);
+    },
+    prevCard(): number {
+      return setIndex(activeIndex - 1);
+    },
+    selectCard(index: number): number {
+      return setIndex(index);
+    },
+    setViewMode(mode: DeckViewMode): void {
+      viewMode = mode;
+    },
+    toggleFlip(cardId: string): boolean {
       if (flipped.has(cardId)) {
         flipped.delete(cardId);
-      } else {
-        flipped.add(cardId);
+        return false;
       }
-      return emit();
+      flipped.add(cardId);
+      return true;
     },
-
-    isFlipped(cardId: string): boolean {
-      return flipped.has(cardId);
-    },
-
-    getState(): BoosterState {
-      return snapshot();
-    },
-
-    subscribe(listener: (state: BoosterState) => void): () => void {
-      listeners.add(listener);
-      return () => {
-        listeners.delete(listener);
+    getState(): BoosterSnapshot {
+      return {
+        isOpen,
+        viewMode,
+        activeIndex,
+        cardCount: safeCount,
+        viewedIndices: new Set(viewedIndices),
+        flippedIds: new Set(flipped),
       };
     },
   };

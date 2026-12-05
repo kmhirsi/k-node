@@ -21,5 +21,6 @@ High-level map of where code, docs, and configuration live in `k-node`.
 - `docs/agents/triage-labels.md` — Triage label mapping
 - `docs/agents/domain.md` — Domain doc conventions
 - `docs/agents/coding-standards.md` — Enforced formatting, lint, type, dead-code, hook, and CI gates
+- `docs/DESIGN.md` — Carbon & Electric Teal visual identity, typography, and structural UI rules
 - `docs/agents/board.json` — GitHub Projects board (#6) & swarm config
 - `docs/adr/` — Architecture decision records

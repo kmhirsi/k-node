@@ -41,6 +41,7 @@ Use the `cocoindex-code` MCP search before Grep or Glob when `.mcp.json` is conf
 ## Key docs
 
 - `docs/MAP.md` — repository layout and feature map
+- `docs/DESIGN.md` — Carbon & Electric Teal art direction, typography, K2.4 logo & anti-AI UI rules
 - `GLOSSARY.md` — domain terminology
 - `docs/agents/coding-standards.md` — enforced gates and tool configs
 - `docs/adr/` — architecture decision records
