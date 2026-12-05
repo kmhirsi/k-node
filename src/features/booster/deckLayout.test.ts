@@ -3,6 +3,7 @@ import {
   CARD_H,
   CARD_W,
   computeDeckScale,
+  computePackScale,
   computePose,
   spreadPose,
   spreadRowWidth,
@@ -34,10 +35,25 @@ describe('deckLayout', () => {
     expect(last.x - first.x).toBeCloseTo(spreadRowWidth(4) - CARD_W, 5);
   });
 
-  it('shrinks the spread deck on narrow stages', () => {
+  it('shrinks the spread deck on narrow stages and uses a 2x2 grid on portrait viewports', () => {
     const wide = computeDeckScale('spread', 4, 2.4, 4.67);
     const narrow = computeDeckScale('spread', 4, 0.8, 4.67);
     expect(narrow).toBeLessThan(wide);
     expect(computeDeckScale('stack', 4, 2.4, 4.67)).toBeGreaterThan(1);
+
+    const topLeft = spreadPose(0, 4, 0.7);
+    const topRight = spreadPose(1, 4, 0.7);
+    const botLeft = spreadPose(2, 4, 0.7);
+    expect(topLeft.y).toBeGreaterThan(0);
+    expect(topRight.y).toBeCloseTo(topLeft.y, 5);
+    expect(botLeft.y).toBeLessThan(0);
+    expect(topLeft.x).toBeCloseTo(-topRight.x, 5);
+  });
+
+  it('scales the sealed pack down on narrow mobile viewports', () => {
+    expect(computePackScale(1.6, 4.67, 2.52, 4.2)).toBe(1);
+    const mobileScale = computePackScale(0.6, 4.67, 2.52, 4.2);
+    expect(mobileScale).toBeLessThan(1);
+    expect(mobileScale).toBeGreaterThan(0.55);
   });
 });

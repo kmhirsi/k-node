@@ -100,24 +100,27 @@ export function mountBooster(
       </div>
     </div>
 
-    <div data-stage class="relative w-full h-[640px] 2xl:h-[740px] select-none">
-      <canvas data-pack-canvas class="absolute z-0 -top-48 -bottom-48 left-1/2 -translate-x-1/2 w-[100vw] max-w-none block touch-none"></canvas>
+    <div class="relative">
+      <div data-stage class="relative w-full h-[460px] sm:h-[560px] lg:h-[640px] 2xl:h-[740px] select-none">
+        <canvas data-pack-canvas class="absolute z-0 -top-12 -bottom-12 sm:-top-28 sm:-bottom-28 lg:-top-48 lg:-bottom-48 left-1/2 -translate-x-1/2 w-[100vw] max-w-none block touch-pan-y"></canvas>
 
-      <div data-pack-hint class="absolute z-10 inset-x-0 -bottom-5 flex flex-col items-center gap-3 pointer-events-none">
-        <div class="w-52 h-[2px] bg-[#232c30] overflow-hidden rounded-full" aria-hidden="true">
-          <div data-tear-meter class="h-full w-0 bg-[#2dd4bf] transition-[width] duration-75"></div>
-        </div>
-        <div class="flex flex-wrap items-center justify-center gap-3 font-mono text-xs text-[#85939a]">
-          <span>Drag across the top seal to tear · Move to tilt</span>
-          <span class="text-[#232c30]">·</span>
-          <button type="button" data-tear-zone class="pointer-events-auto text-[#2dd4bf] hover:text-[#f1f4f5] underline underline-offset-4 decoration-[#2dd4bf]/45 cursor-pointer transition">Rip open pack</button>
+        <div data-pack-hint class="absolute z-10 inset-x-0 -bottom-4 sm:-bottom-5 flex flex-col items-center gap-3 pointer-events-none">
+          <div class="w-52 h-[2px] bg-[#232c30] overflow-hidden rounded-full" aria-hidden="true">
+            <div data-tear-meter class="h-full w-0 bg-[#2dd4bf] transition-[width] duration-75"></div>
+          </div>
+          <div class="flex flex-wrap items-center justify-center gap-2 sm:gap-3 font-mono text-xs text-[#85939a] text-center">
+            <span class="hidden sm:inline">Drag across the top seal to tear · Move to tilt</span>
+            <span class="sm:hidden">Swipe across the seal or tap to rip</span>
+            <span class="text-[#232c30]">·</span>
+            <button type="button" data-tear-zone class="pointer-events-auto text-[#2dd4bf] hover:text-[#f1f4f5] underline underline-offset-4 decoration-[#2dd4bf]/45 cursor-pointer transition">Rip open pack</button>
+          </div>
         </div>
       </div>
 
       <aside
         data-card-detail
         aria-live="polite"
-        class="hidden lg:absolute lg:right-2 xl:right-8 2xl:right-14 lg:top-1/2 lg:-translate-y-1/2 lg:w-[304px] xl:w-[336px] z-10 rounded-lg border border-[#232c30] bg-[#0e1316]/90 backdrop-blur-md p-5 space-y-3.5 shadow-2xl select-text"
+        class="hidden mt-6 lg:mt-0 lg:absolute lg:right-2 xl:right-8 2xl:right-14 lg:top-1/2 lg:-translate-y-1/2 lg:w-[304px] xl:w-[336px] z-10 rounded-lg border border-[#232c30] bg-[#0e1316]/90 backdrop-blur-md p-5 space-y-3.5 shadow-2xl select-text"
       ></aside>
     </div>
 

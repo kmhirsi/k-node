@@ -244,6 +244,10 @@ export function mountTopology(
   resize();
 
   let rafId = 0;
+  let inView = true;
+  let tabVisible = typeof document === 'undefined' ? true : !document.hidden;
+  let running = false;
+
   function render(): void {
     if (!ctx) {
       return;
@@ -346,15 +350,58 @@ export function mountTopology(
       ctx.fillText(label, p.screenX, p.screenY - orbR - 10);
     }
 
-    rafId = window.requestAnimationFrame(render);
+    if (running) {
+      rafId = window.requestAnimationFrame(render);
+    } else {
+      rafId = 0;
+    }
   }
 
-  if (ctx) {
-    rafId = window.requestAnimationFrame(render);
+  function syncLoop(): void {
+    const shouldRun = Boolean(ctx) && inView && tabVisible;
+    if (shouldRun && !running) {
+      running = true;
+      rafId = window.requestAnimationFrame(render);
+    } else if (!shouldRun && running) {
+      running = false;
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    }
   }
+
+  let visibilityObserver: IntersectionObserver | null = null;
+  if (typeof IntersectionObserver !== 'undefined') {
+    visibilityObserver = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        if (entry) {
+          inView = entry.isIntersecting;
+          syncLoop();
+        }
+      },
+      { rootMargin: '120px 0px' },
+    );
+    visibilityObserver.observe(container);
+  }
+
+  const onVisibilityChange = (): void => {
+    tabVisible = !document.hidden;
+    syncLoop();
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  syncLoop();
 
   return () => {
-    window.cancelAnimationFrame(rafId);
+    running = false;
+    if (rafId !== 0) {
+      window.cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    visibilityObserver?.disconnect();
+    document.removeEventListener('visibilitychange', onVisibilityChange);
     canvas?.removeEventListener('mousedown', onMouseDown);
     canvas?.removeEventListener('mousemove', onCanvasHover);
     canvas?.removeEventListener('mouseleave', onCanvasLeave);

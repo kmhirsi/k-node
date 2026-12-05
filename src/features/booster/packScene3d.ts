@@ -41,8 +41,9 @@ import {
   MOVE_HIT_RECTS,
   createCardPbrMaps,
   createCardTextures,
+  createSharedCardBack,
 } from './cardTextures';
-import { CARD_H, CARD_W, computeDeckScale, computePose } from './deckLayout';
+import { CARD_H, CARD_W, computeDeckScale, computePackScale, computePose } from './deckLayout';
 import {
   type DeformableShell,
   PACK_DIMS,
@@ -90,6 +91,8 @@ interface TearSpark {
   life: number;
 }
 
+type CardSurfaceMat = MeshPhysicalMaterial | MeshStandardMaterial;
+
 interface CardRig {
   readonly group: Group;
   readonly chassisMesh: Mesh;
@@ -97,10 +100,10 @@ interface CardRig {
   readonly backFaceMesh: Mesh;
   readonly surface: DemoSurface | null;
   readonly artTexture: CanvasTexture | null;
-  readonly artMat: MeshPhysicalMaterial | null;
+  readonly artMat: CardSurfaceMat | null;
   readonly artMesh: Mesh | null;
-  readonly frontMat: MeshPhysicalMaterial;
-  readonly backMat: MeshPhysicalMaterial;
+  readonly frontMat: CardSurfaceMat;
+  readonly backMat: CardSurfaceMat;
   readonly textures: CardTextures;
   x: number;
   y: number;
@@ -174,7 +177,19 @@ function createShadowTexture(): CanvasTexture {
 
 const CARD_NORMAL_SCALE = new Vector2(0.45, 0.45);
 
-function makeFaceMaterial(map: CanvasTexture, pbr: CardPbrMaps): MeshPhysicalMaterial {
+function makeFaceMaterial(map: CanvasTexture, pbr: CardPbrMaps, mobile: boolean): CardSurfaceMat {
+  if (mobile) {
+    return new MeshStandardMaterial({
+      map,
+      roughnessMap: pbr.roughnessMap,
+      metalnessMap: pbr.metalnessMap,
+      normalMap: pbr.normalMap,
+      normalScale: CARD_NORMAL_SCALE,
+      roughness: 1.0,
+      metalness: 0.72,
+      envMapIntensity: 0.65,
+    });
+  }
   return new MeshPhysicalMaterial({
     map,
     roughnessMap: pbr.roughnessMap,
@@ -206,13 +221,18 @@ export function mountPackScene3d(
   canvas: HTMLCanvasElement,
   options: PackScene3dOptions,
 ): PackScene3dHandle | null {
+  const isMobile =
+    typeof window !== 'undefined' &&
+    ((window.matchMedia?.('(pointer: coarse)').matches ?? false) || window.innerWidth < 768);
+  const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+
   let renderer: WebGLRenderer;
   try {
     renderer = new WebGLRenderer({
       canvas,
       alpha: true,
-      antialias: true,
-      powerPreference: 'high-performance',
+      antialias: !isMobile || dpr < 1.5,
+      powerPreference: isMobile ? 'default' : 'high-performance',
     });
   } catch {
     return null;
@@ -221,7 +241,7 @@ export function mountPackScene3d(
   const cards = options.cards;
   const cardCount = cards.length;
 
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(dpr, isMobile ? 1.25 : 2));
   renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = ACESFilmicToneMapping;
@@ -233,7 +253,7 @@ export function mountPackScene3d(
 
   const studioEnv = createStudioEnvironment(renderer);
   scene.environment = studioEnv.texture;
-  const textures = createPackTextures(cardCount);
+  const textures = createPackTextures(cardCount, isMobile);
 
   const ambient = new AmbientLight('#94a3b8', 0.35);
   const keyLight = new DirectionalLight('#f8fafc', 1.85);
@@ -257,40 +277,66 @@ export function mountPackScene3d(
 
   // --- Pack materials & shells ---
   const normalScale = new Vector2(0.58, 0.58);
-  const frontMat = new MeshPhysicalMaterial({
-    map: textures.frontMap,
-    roughnessMap: textures.roughnessMap,
-    metalnessMap: textures.metalnessMap,
-    normalMap: textures.normalMap,
-    normalScale,
-    roughness: 1.0,
-    metalness: 0.92,
-    clearcoat: 0.28,
-    clearcoatRoughness: 0.34,
-    iridescence: 0.22,
-    iridescenceIOR: 1.38,
-    iridescenceThicknessRange: [170, 360],
-    envMapIntensity: 1.15,
-    transparent: true,
-    opacity: 1,
-  });
-  const backMat = new MeshPhysicalMaterial({
-    map: textures.backMap,
-    roughnessMap: textures.roughnessMap,
-    metalnessMap: textures.metalnessMap,
-    normalMap: textures.normalMap,
-    normalScale,
-    roughness: 1.0,
-    metalness: 0.92,
-    clearcoat: 0.24,
-    clearcoatRoughness: 0.36,
-    iridescence: 0.18,
-    iridescenceIOR: 1.36,
-    iridescenceThicknessRange: [170, 340],
-    envMapIntensity: 1.1,
-    transparent: true,
-    opacity: 1,
-  });
+  const frontMat: CardSurfaceMat = isMobile
+    ? new MeshStandardMaterial({
+        map: textures.frontMap,
+        roughnessMap: textures.roughnessMap,
+        metalnessMap: textures.metalnessMap,
+        normalMap: textures.normalMap,
+        normalScale,
+        roughness: 1.0,
+        metalness: 0.9,
+        envMapIntensity: 1.2,
+        transparent: true,
+        opacity: 1,
+      })
+    : new MeshPhysicalMaterial({
+        map: textures.frontMap,
+        roughnessMap: textures.roughnessMap,
+        metalnessMap: textures.metalnessMap,
+        normalMap: textures.normalMap,
+        normalScale,
+        roughness: 1.0,
+        metalness: 0.92,
+        clearcoat: 0.28,
+        clearcoatRoughness: 0.34,
+        iridescence: 0.22,
+        iridescenceIOR: 1.38,
+        iridescenceThicknessRange: [170, 360],
+        envMapIntensity: 1.15,
+        transparent: true,
+        opacity: 1,
+      });
+  const backMat: CardSurfaceMat = isMobile
+    ? new MeshStandardMaterial({
+        map: textures.backMap,
+        roughnessMap: textures.roughnessMap,
+        metalnessMap: textures.metalnessMap,
+        normalMap: textures.normalMap,
+        normalScale,
+        roughness: 1.0,
+        metalness: 0.9,
+        envMapIntensity: 1.15,
+        transparent: true,
+        opacity: 1,
+      })
+    : new MeshPhysicalMaterial({
+        map: textures.backMap,
+        roughnessMap: textures.roughnessMap,
+        metalnessMap: textures.metalnessMap,
+        normalMap: textures.normalMap,
+        normalScale,
+        roughness: 1.0,
+        metalness: 0.92,
+        clearcoat: 0.24,
+        clearcoatRoughness: 0.36,
+        iridescence: 0.18,
+        iridescenceIOR: 1.36,
+        iridescenceThicknessRange: [170, 340],
+        envMapIntensity: 1.1,
+        transparent: true,
+        opacity: 1,
+      });
   const innerFoilMat = new MeshStandardMaterial({
     color: new Color('#1f2c31'),
     metalness: 0.92,
@@ -348,7 +394,8 @@ export function mountPackScene3d(
   bodyGroup.add(tearGuideMesh);
 
   // --- Real 3D beveled rounded-corner card meshes: same objects sit in pouch, rise out, and become the deck ---
-  const cardPbr = createCardPbrMaps();
+  const cardPbr = createCardPbrMaps(isMobile);
+  const sharedCardBack = createSharedCardBack(isMobile);
   const cardChassisGeo = new ExtrudeGeometry(
     createRoundedRectShape(CARD_W - CARD_BEVEL * 2, CARD_H - CARD_BEVEL * 2, CARD_RADIUS),
     {
@@ -356,8 +403,8 @@ export function mountPackScene3d(
       bevelEnabled: true,
       bevelThickness: CARD_BEVEL,
       bevelSize: CARD_BEVEL,
-      bevelSegments: 3,
-      curveSegments: 12,
+      bevelSegments: isMobile ? 2 : 3,
+      curveSegments: isMobile ? 8 : 12,
     },
   );
   cardChassisGeo.center();
@@ -366,19 +413,29 @@ export function mountPackScene3d(
     CARD_H - CARD_BEVEL * 1.4,
     CARD_RADIUS * 0.94,
   );
-  const cardEdgeMat = new MeshPhysicalMaterial({
-    color: new Color('#bcc7d1'),
-    metalness: 0.86,
-    roughness: 0.3,
-    clearcoat: 0.26,
-    clearcoatRoughness: 0.32,
-    envMapIntensity: 0.92,
-  });
+  const cardEdgeMat: CardSurfaceMat = isMobile
+    ? new MeshStandardMaterial({
+        color: new Color('#bcc7d1'),
+        metalness: 0.86,
+        roughness: 0.3,
+        envMapIntensity: 0.92,
+      })
+    : new MeshPhysicalMaterial({
+        color: new Color('#bcc7d1'),
+        metalness: 0.86,
+        roughness: 0.3,
+        clearcoat: 0.26,
+        clearcoatRoughness: 0.32,
+        envMapIntensity: 0.92,
+      });
 
   const rigs: CardRig[] = cards.map((card, i) => {
-    const cardTextures = createCardTextures(card, i, cardCount);
-    const front = makeFaceMaterial(cardTextures.front, cardPbr);
-    const back = makeFaceMaterial(cardTextures.back, cardPbr);
+    const cardTextures = createCardTextures(card, i, cardCount, {
+      sharedBack: sharedCardBack.texture,
+      compact: isMobile,
+    });
+    const front = makeFaceMaterial(cardTextures.front, cardPbr, isMobile);
+    const back = makeFaceMaterial(cardTextures.back, cardPbr, isMobile);
 
     const group = new Group();
     const chassisMesh = new Mesh(cardChassisGeo, cardEdgeMat);
@@ -393,27 +450,37 @@ export function mountPackScene3d(
     // Live demo rendered as a PBR surface under the same soft clearcoat finish as the card face
     const surface = options.surfaces[i] ?? null;
     let artTexture: CanvasTexture | null = null;
-    let artMat: MeshPhysicalMaterial | null = null;
+    let artMat: CardSurfaceMat | null = null;
     let artMesh: Mesh | null = null;
     if (surface) {
       artTexture = new CanvasTexture(surface.canvas);
       artTexture.colorSpace = SRGBColorSpace;
-      artTexture.anisotropy = 8;
+      artTexture.anisotropy = isMobile ? 4 : 8;
       artTexture.minFilter = LinearFilter;
-      artMat = new MeshPhysicalMaterial({
-        map: artTexture,
-        emissive: new Color('#ffffff'),
-        emissiveMap: artTexture,
-        emissiveIntensity: 0.42,
-        roughness: 0.42,
-        metalness: 0.06,
-        clearcoat: 0.32,
-        clearcoatRoughness: 0.34,
-        iridescence: 0.1,
-        iridescenceIOR: 1.36,
-        iridescenceThicknessRange: [150, 320],
-        envMapIntensity: 0.55,
-      });
+      artMat = isMobile
+        ? new MeshStandardMaterial({
+            map: artTexture,
+            emissive: new Color('#ffffff'),
+            emissiveMap: artTexture,
+            emissiveIntensity: 0.44,
+            roughness: 0.42,
+            metalness: 0.06,
+            envMapIntensity: 0.55,
+          })
+        : new MeshPhysicalMaterial({
+            map: artTexture,
+            emissive: new Color('#ffffff'),
+            emissiveMap: artTexture,
+            emissiveIntensity: 0.42,
+            roughness: 0.42,
+            metalness: 0.06,
+            clearcoat: 0.32,
+            clearcoatRoughness: 0.34,
+            iridescence: 0.1,
+            iridescenceIOR: 1.36,
+            iridescenceThicknessRange: [150, 320],
+            envMapIntensity: 0.55,
+          });
       const faceW = CARD_W - CARD_BEVEL * 1.4;
       const faceH = CARD_H - CARD_BEVEL * 1.4;
       const artW = (ART_RECT.w / CARD_TEX_W) * faceW;
@@ -502,11 +569,23 @@ export function mountPackScene3d(
     }
   }
 
+  const demoInterval = isMobile ? 1 / 16 : 1 / 30;
+  let lastDemoUpdate = -1;
+  let demoDirty = true;
+
   function updateDemos(): void {
+    const shouldRedraw = demoDirty || clockTime - lastDemoUpdate >= demoInterval;
+    if (shouldRedraw) {
+      lastDemoUpdate = clockTime;
+      demoDirty = false;
+    }
     rigs.forEach((rig, i) => {
       if (rig.activeMove >= 0 && clockTime >= rig.activeMoveUntil) {
         rig.activeMove = -1;
         rig.textures.setMoveState(rig.hoveredMove, -1);
+      }
+      if (!shouldRedraw) {
+        return;
       }
       const live =
         rig.group.visible && !deckFlipped.has(i) && (deckLayout === 'spread' || i === deckActive);
@@ -558,6 +637,9 @@ export function mountPackScene3d(
   let clockTime = 0;
   let openedNotified = false;
   let deckScale = 1;
+  let stageAspect = 1;
+  let packScale = 1;
+  let presentStartPackScale = 1;
 
   let deckActive = 0;
   let deckLayout: DeckViewMode = 'stack';
@@ -581,8 +663,11 @@ export function mountPackScene3d(
 
   // Pack tear drag (tearOriginDir: 1 = left-to-right, -1 = right-to-left)
   let draggingTear = false;
+  let tearPointerId = -1;
   let tearDragStartX = 0;
+  let tearDragStartY = 0;
   let tearDragMoved = 0;
+  let tearDragLocked = false;
   let tearStartProgress = 0;
   let tearOriginDir: 1 | -1 = 1;
 
@@ -654,8 +739,16 @@ export function mountPackScene3d(
   }
 
   function targetDeckScale(): number {
-    const { width, height } = stageSize();
-    return computeDeckScale(deckLayout, cardCount, width / height, VISIBLE_HEIGHT);
+    return computeDeckScale(deckLayout, cardCount, stageAspect, VISIBLE_HEIGHT);
+  }
+
+  function currentPackScale(): number {
+    return computePackScale(
+      stageAspect,
+      VISIBLE_HEIGHT,
+      PACK_DIMS.width,
+      PACK_DIMS.bodyHeight + PACK_DIMS.tearHeight,
+    );
   }
 
   function triggerRip(): void {
@@ -688,6 +781,8 @@ export function mountPackScene3d(
     deckScale = 1;
 
     packRoot.position.set(0, 0, 0);
+    packScale = currentPackScale();
+    packRoot.scale.setScalar(packScale);
     bodyGroup.position.set(0, 0, 0);
     bodyGroup.rotation.set(0, 0, 0);
     bodyGroup.visible = true;
@@ -720,6 +815,12 @@ export function mountPackScene3d(
 
   function resize(): void {
     const stage = stageSize();
+    stageAspect = stage.width / stage.height;
+    packScale = currentPackScale();
+    if (phase !== 'deck' && phase !== 'presenting') {
+      packRoot.scale.setScalar(packScale);
+      shadowMesh.scale.setScalar(packScale);
+    }
     const canvasW = canvas.clientWidth > 0 ? canvas.clientWidth : stage.width;
     const canvasH = canvas.clientHeight > 0 ? canvas.clientHeight : stage.height;
     renderer.setSize(canvasW, canvasH, false);
@@ -848,19 +949,40 @@ export function mountPackScene3d(
   const pxPerWorld = (): number => stageSize().height / VISIBLE_HEIGHT;
 
   const onPointerMove = (e: PointerEvent): void => {
+    const isTouch = e.pointerType === 'touch';
     updatePointerNdc(e.clientX, e.clientY);
-    pointerHover = true;
+    if (!isTouch) {
+      pointerHover = true;
+    }
 
     if (phase === 'deck') {
       if (cardDragIndex >= 0 && e.pointerId === cardPointerId) {
         const dx = e.clientX - cardDragStartX;
         const dy = e.clientY - cardDragStartY;
-        if (!cardDragActive && Math.hypot(dx, dy) > 8 && Math.abs(dx) >= Math.abs(dy) * 0.8) {
-          cardDragActive = deckLayout === 'stack' && cardDragIndex === deckActive;
+        if (!cardDragActive) {
+          if (isTouch && Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx)) {
+            // Vertical scroll gesture on mobile: release so the browser scrolls cleanly
+            cardDragIndex = -1;
+            cardPointerId = -1;
+            pressArt = null;
+            pressMove = null;
+            return;
+          }
+          const threshold = isTouch ? 10 : 8;
+          const ratio = isTouch ? 1.15 : 0.8;
+          if (Math.hypot(dx, dy) > threshold && Math.abs(dx) >= Math.abs(dy) * ratio) {
+            cardDragActive = deckLayout === 'stack' && cardDragIndex === deckActive;
+            if (cardDragActive && isTouch) {
+              canvas.setPointerCapture?.(e.pointerId);
+            }
+          }
         }
         if (cardDragActive) {
           cardDragDx = dx;
         }
+        return;
+      }
+      if (isTouch) {
         return;
       }
       const hit = hitCard();
@@ -876,6 +998,7 @@ export function mountPackScene3d(
             artHoverIndex = hit.index;
           }
           rigs[hit.index]?.surface?.pointer(hit.art.x, hit.art.y, 'move');
+          demoDirty = true;
           canvas.style.cursor = 'pointer';
         } else if (hit.moveIndex >= 0) {
           leaveArt();
@@ -906,10 +1029,25 @@ export function mountPackScene3d(
       return;
     }
 
-    if (draggingTear && phase === 'sealed') {
+    if (draggingTear && phase === 'sealed' && e.pointerId === tearPointerId) {
       const dx = e.clientX - tearDragStartX;
-      tearDragMoved = Math.max(tearDragMoved, Math.abs(dx));
-      if (tearStartProgress <= 0.02 && Math.abs(dx) > 6 && tearDragMoved < 22) {
+      const dy = e.clientY - tearDragStartY;
+      tearDragMoved = Math.max(tearDragMoved, Math.hypot(dx, dy));
+      if (!tearDragLocked) {
+        if (isTouch && Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) {
+          // Vertical scroll gesture on mobile: abort tear so page scrolls freely
+          draggingTear = false;
+          tearPointerId = -1;
+          return;
+        }
+        if (Math.abs(dx) > 10 && Math.abs(dx) >= Math.abs(dy) * 1.15) {
+          tearDragLocked = true;
+          canvas.setPointerCapture?.(e.pointerId);
+        } else {
+          return;
+        }
+      }
+      if (tearStartProgress <= 0.02 && Math.abs(dx) > 6 && tearDragMoved < 28) {
         tearOriginDir = dx >= 0 ? 1 : -1;
       }
       const rect = canvas.getBoundingClientRect();
@@ -924,8 +1062,13 @@ export function mountPackScene3d(
       targetRotX = -0.08;
       if (tearProgress >= 0.88) {
         draggingTear = false;
+        tearPointerId = -1;
         triggerRip();
       }
+      return;
+    }
+
+    if (isTouch) {
       return;
     }
 
@@ -940,6 +1083,7 @@ export function mountPackScene3d(
   };
 
   const onPointerDown = (e: PointerEvent): void => {
+    const isTouch = e.pointerType === 'touch';
     updatePointerNdc(e.clientX, e.clientY);
     if (phase === 'sealed') {
       const packHit = hitPack();
@@ -947,13 +1091,18 @@ export function mountPackScene3d(
         return;
       }
       draggingTear = true;
+      tearPointerId = e.pointerId;
       tearDragStartX = e.clientX;
+      tearDragStartY = e.clientY;
       tearDragMoved = 0;
+      tearDragLocked = !isTouch;
       tearStartProgress = tearProgress;
       if (tearProgress <= 0.02) {
         tearOriginDir = packHit.hitU > 0.5 ? -1 : 1;
       }
-      canvas.setPointerCapture?.(e.pointerId);
+      if (!isTouch) {
+        canvas.setPointerCapture?.(e.pointerId);
+      }
       return;
     }
     if (phase === 'deck') {
@@ -976,15 +1125,22 @@ export function mountPackScene3d(
       cardDragStartTime = performance.now();
       cardDragDx = 0;
       cardDragActive = false;
-      canvas.setPointerCapture?.(e.pointerId);
+      if (!isTouch) {
+        canvas.setPointerCapture?.(e.pointerId);
+      }
     }
   };
 
   const onPointerUp = (e: PointerEvent): void => {
-    if (draggingTear) {
+    const isTouch = e.pointerType === 'touch';
+    if (draggingTear && e.pointerId === tearPointerId) {
       draggingTear = false;
-      canvas.releasePointerCapture?.(e.pointerId);
-      if (phase === 'sealed' && (tearDragMoved < 10 || tearProgress >= 0.36)) {
+      tearPointerId = -1;
+      if (canvas.hasPointerCapture?.(e.pointerId)) {
+        canvas.releasePointerCapture?.(e.pointerId);
+      }
+      const tapSlop = isTouch ? 18 : 10;
+      if (phase === 'sealed' && (tearDragMoved < tapSlop || tearProgress >= 0.36)) {
         triggerRip();
       }
       return;
@@ -998,9 +1154,12 @@ export function mountPackScene3d(
     const elapsed = Math.max(16, performance.now() - cardDragStartTime);
     const moved = Math.hypot(e.clientX - cardDragStartX, e.clientY - cardDragStartY);
     cardDragIndex = -1;
+    cardPointerId = -1;
     cardDragActive = false;
     cardDragDx = 0;
-    canvas.releasePointerCapture?.(e.pointerId);
+    if (canvas.hasPointerCapture?.(e.pointerId)) {
+      canvas.releasePointerCapture?.(e.pointerId);
+    }
     const pressed = pressArt;
     pressArt = null;
     const pressedMove = pressMove;
@@ -1008,14 +1167,17 @@ export function mountPackScene3d(
 
     if (wasDragging) {
       const velocity = Math.abs(dx) / elapsed;
-      if (Math.abs(dx) >= 70 || (Math.abs(dx) >= 32 && velocity >= 0.45)) {
+      const distThreshold = isTouch ? 48 : 70;
+      if (Math.abs(dx) >= distThreshold || (Math.abs(dx) >= 28 && velocity >= 0.4)) {
         options.onFlick(dx < 0 ? 'next' : 'prev');
       }
       return;
     }
-    if (moved < 8) {
+    const tapSlop = isTouch ? 18 : 8;
+    if (moved < tapSlop) {
       if (pressed) {
         rigs[pressed.index]?.surface?.pointer(pressed.x, pressed.y, 'click');
+        demoDirty = true;
       } else if (pressedMove) {
         const rig = rigs[pressedMove.index];
         if (rig) {
@@ -1023,12 +1185,31 @@ export function mountPackScene3d(
           rig.activeMoveUntil = clockTime + 1.15;
           rig.textures.setMoveState(rig.hoveredMove, rig.activeMove);
           rig.surface?.triggerMove?.(pressedMove.moveIndex);
+          demoDirty = true;
         }
       } else if (deckLayout === 'stack' && index !== deckActive) {
         options.onSelect(index);
       } else {
         options.onCardClick(index);
       }
+    }
+  };
+
+  const onPointerCancel = (e: PointerEvent): void => {
+    if (draggingTear && e.pointerId === tearPointerId) {
+      draggingTear = false;
+      tearPointerId = -1;
+    }
+    if (cardDragIndex >= 0 && e.pointerId === cardPointerId) {
+      cardDragIndex = -1;
+      cardPointerId = -1;
+      cardDragActive = false;
+      cardDragDx = 0;
+      pressArt = null;
+      pressMove = null;
+    }
+    if (canvas.hasPointerCapture?.(e.pointerId)) {
+      canvas.releasePointerCapture?.(e.pointerId);
     }
   };
 
@@ -1049,6 +1230,7 @@ export function mountPackScene3d(
   canvas.addEventListener('pointermove', onPointerMove);
   canvas.addEventListener('pointerdown', onPointerDown);
   window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerCancel);
   canvas.addEventListener('pointerleave', onPointerLeave);
 
   let resizeObserver: ResizeObserver | null = null;
@@ -1062,6 +1244,32 @@ export function mountPackScene3d(
   window.addEventListener('resize', resize);
   resize();
   placeCardsInPouch();
+
+  // Pre-compile all pack + card shaders and upload textures upfront so opening the booster never freezes
+  cardsGroup.visible = true;
+  for (const rig of rigs) {
+    rig.surface?.update(0);
+    if (rig.artTexture) {
+      rig.artTexture.needsUpdate = true;
+    }
+  }
+  renderer.compile(scene, camera);
+  renderer.initTexture(textures.frontMap);
+  renderer.initTexture(textures.backMap);
+  renderer.initTexture(textures.roughnessMap);
+  renderer.initTexture(textures.metalnessMap);
+  renderer.initTexture(textures.normalMap);
+  renderer.initTexture(cardPbr.roughnessMap);
+  renderer.initTexture(cardPbr.metalnessMap);
+  renderer.initTexture(cardPbr.normalMap);
+  renderer.initTexture(sharedCardBack.texture);
+  for (const rig of rigs) {
+    renderer.initTexture(rig.textures.front);
+    if (rig.artTexture) {
+      renderer.initTexture(rig.artTexture);
+    }
+  }
+  cardsGroup.visible = false;
 
   function syncDeck(state: DeckSyncState): void {
     const previousActive = deckActive;
@@ -1093,7 +1301,7 @@ export function mountPackScene3d(
     const dragWorld = cardDragActive ? cardDragDx / (pxPerWorld() * deckScale) : 0;
 
     rigs.forEach((rig, i) => {
-      const pose = computePose(deckLayout, i, deckActive, cardCount);
+      const pose = computePose(deckLayout, i, deckActive, cardCount, stageAspect);
       const isTop = deckLayout === 'stack' && i === deckActive;
       let tx = pose.x;
       let ty = pose.y;
@@ -1166,7 +1374,7 @@ export function mountPackScene3d(
         updateTearMeshes(tearProgress);
       }
       guideMat.opacity = 0.28 + 0.26 * (0.5 + 0.5 * Math.sin(clockTime * 3.1));
-      shadowMesh.scale.setScalar(1 - idleFloatY * 0.35);
+      shadowMesh.scale.setScalar(packScale * (1 - idleFloatY * 0.35));
     } else if (phase === 'ripping') {
       curRotX += (-0.06 - curRotX) * Math.min(1, dt * 9);
       curRotY += (tearOriginDir * 0.14 - curRotY) * Math.min(1, dt * 9);
@@ -1232,6 +1440,7 @@ export function mountPackScene3d(
       if (t >= 1) {
         phase = 'presenting';
         presentElapsed = 0;
+        presentStartPackScale = packRoot.scale.x;
         tearGroup.visible = false;
         bodyGroup.visible = false;
         presentStart.length = 0;
@@ -1243,13 +1452,14 @@ export function mountPackScene3d(
       presentElapsed += dt;
       const t = Math.min(1, presentElapsed / 0.65);
       const e = easeOutCubic(t);
+      packRoot.scale.setScalar(presentStartPackScale + (1 - presentStartPackScale) * e);
       deckScale = 1 + (targetDeckScale() - 1) * e;
       cardsGroup.scale.setScalar(deckScale);
       cardsGroup.position.y = 0.1 * e;
 
       rigs.forEach((rig, i) => {
         const start = presentStart[i];
-        const pose = computePose('stack', i, 0, cardCount);
+        const pose = computePose('stack', i, 0, cardCount, stageAspect);
         if (!start) {
           return;
         }
@@ -1301,20 +1511,71 @@ export function mountPackScene3d(
     }
 
     renderer.render(scene, camera);
-    rafId = window.requestAnimationFrame(animate);
+    if (running) {
+      rafId = window.requestAnimationFrame(animate);
+    } else {
+      rafId = 0;
+    }
   }
 
-  rafId = window.requestAnimationFrame(animate);
+  let inView = true;
+  let tabVisible = typeof document === 'undefined' ? true : !document.hidden;
+  let running = false;
+
+  function syncLoop(): void {
+    const shouldRun = inView && tabVisible;
+    if (shouldRun && !running) {
+      running = true;
+      lastNow = performance.now();
+      rafId = window.requestAnimationFrame(animate);
+    } else if (!shouldRun && running) {
+      running = false;
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+    }
+  }
+
+  let visibilityObserver: IntersectionObserver | null = null;
+  if (typeof IntersectionObserver !== 'undefined') {
+    visibilityObserver = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        if (entry) {
+          inView = entry.isIntersecting;
+          syncLoop();
+        }
+      },
+      { rootMargin: '160px 0px' },
+    );
+    visibilityObserver.observe(canvas.parentElement ?? canvas);
+  }
+
+  const onVisibilityChange = (): void => {
+    tabVisible = !document.hidden;
+    syncLoop();
+  };
+  document.addEventListener('visibilitychange', onVisibilityChange);
+
+  syncLoop();
 
   return {
     triggerRip,
     reset,
     syncDeck,
     dispose(): void {
-      window.cancelAnimationFrame(rafId);
+      running = false;
+      if (rafId !== 0) {
+        window.cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      visibilityObserver?.disconnect();
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       canvas.removeEventListener('pointermove', onPointerMove);
       canvas.removeEventListener('pointerdown', onPointerDown);
       window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerCancel);
       canvas.removeEventListener('pointerleave', onPointerLeave);
       window.removeEventListener('resize', resize);
       resizeObserver?.disconnect();
@@ -1327,6 +1588,7 @@ export function mountPackScene3d(
       cardChassisGeo.dispose();
       cardFaceGeo.dispose();
       cardPbr.dispose();
+      sharedCardBack.dispose();
       sparkGeo.dispose();
       shadowGeo.dispose();
 

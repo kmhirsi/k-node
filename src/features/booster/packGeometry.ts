@@ -19,9 +19,9 @@ export const PACK_DIMS: PackDimensions = {
   tearHeight: 0.64,
   maxHalfDepth: 0.165,
   crimpHeight: 0.34,
-  segX: 96,
-  segBodyY: 56,
-  segTearY: 16,
+  segX: 48,
+  segBodyY: 28,
+  segTearY: 10,
 };
 
 export const TEAR_V_FROM_TOP = PACK_DIMS.tearHeight / (PACK_DIMS.bodyHeight + PACK_DIMS.tearHeight);
@@ -292,5 +292,7 @@ export function applyTearDeformation(
   }
 
   posAttr.needsUpdate = true;
-  shell.geometry.computeVertexNormals();
+  if (part === 'tear' || tearProgress > 0.01) {
+    shell.geometry.computeVertexNormals();
+  }
 }

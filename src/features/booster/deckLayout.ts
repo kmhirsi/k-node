@@ -15,6 +15,13 @@ export interface CardPose {
 
 const MAX_VISIBLE_DEPTH = 3;
 const SPREAD_GAP = 0.34;
+const SPREAD_GRID_GAP_X = 0.28;
+const SPREAD_GRID_GAP_Y = 0.28;
+const PORTRAIT_SPREAD_ASPECT = 0.95;
+
+function usesGridSpread(count: number, aspect: number): boolean {
+  return count >= 4 && aspect < PORTRAIT_SPREAD_ASPECT;
+}
 
 export function stackPose(depth: number): CardPose {
   const d = Math.min(depth, MAX_VISIBLE_DEPTH);
@@ -32,7 +39,18 @@ export function spreadRowWidth(count: number): number {
   return count * CARD_W + Math.max(0, count - 1) * SPREAD_GAP;
 }
 
-export function spreadPose(index: number, count: number): CardPose {
+export function spreadPose(index: number, count: number, aspect = 1.6): CardPose {
+  if (usesGridSpread(count, aspect)) {
+    const cols = 2;
+    const rows = Math.ceil(count / cols);
+    const col = index % cols;
+    const row = Math.floor(index / cols);
+    const gridW = cols * CARD_W + (cols - 1) * SPREAD_GRID_GAP_X;
+    const gridH = rows * CARD_H + (rows - 1) * SPREAD_GRID_GAP_Y;
+    const x = -gridW / 2 + CARD_W / 2 + col * (CARD_W + SPREAD_GRID_GAP_X);
+    const y = gridH / 2 - CARD_H / 2 - row * (CARD_H + SPREAD_GRID_GAP_Y);
+    return { x, y, z: 0.2, rotZ: 0, brightness: 1, visible: true };
+  }
   const x = -spreadRowWidth(count) / 2 + CARD_W / 2 + index * (CARD_W + SPREAD_GAP);
   return { x, y: 0, z: 0.2, rotZ: 0, brightness: 1, visible: true };
 }
@@ -42,9 +60,10 @@ export function computePose(
   index: number,
   activeIndex: number,
   count: number,
+  aspect = 1.6,
 ): CardPose {
   if (mode === 'spread') {
-    return spreadPose(index, count);
+    return spreadPose(index, count, aspect);
   }
   const depth = (index - activeIndex + count) % count;
   return stackPose(depth);
@@ -60,9 +79,33 @@ export function computeDeckScale(
   aspect: number,
   visibleHeight: number,
 ): number {
-  const byHeight = (visibleHeight * 0.75) / CARD_H;
   const visibleWidth = visibleHeight * aspect;
+  if (mode === 'spread' && usesGridSpread(count, aspect)) {
+    const cols = 2;
+    const rows = Math.ceil(count / cols);
+    const gridW = cols * CARD_W + (cols - 1) * SPREAD_GRID_GAP_X;
+    const gridH = rows * CARD_H + (rows - 1) * SPREAD_GRID_GAP_Y;
+    const byHeight = (visibleHeight * 0.88) / gridH;
+    const byWidth = (visibleWidth * 0.92) / gridW;
+    return Math.max(0.35, Math.min(byHeight, byWidth));
+  }
+  const byHeight = (visibleHeight * 0.75) / CARD_H;
   const rowWidth = mode === 'spread' ? spreadRowWidth(count) : CARD_W + 0.6;
   const byWidth = (visibleWidth * 0.94) / rowWidth;
   return Math.max(0.3, Math.min(byHeight, byWidth));
+}
+
+/**
+ * Responsive scale for the sealed booster pack so it fits comfortably on narrow mobile viewports.
+ */
+export function computePackScale(
+  aspect: number,
+  visibleHeight: number,
+  packWidth: number,
+  packHeight: number,
+): number {
+  const visibleWidth = visibleHeight * aspect;
+  const byWidth = (visibleWidth * 0.8) / packWidth;
+  const byHeight = (visibleHeight * 0.9) / packHeight;
+  return Math.max(0.55, Math.min(1, byWidth, byHeight));
 }

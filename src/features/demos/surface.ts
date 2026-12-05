@@ -1,6 +1,13 @@
 export const DEMO_W = 684;
 export const DEMO_H = 334;
-const RESOLUTION = 1.5;
+
+function surfaceResolution(): number {
+  if (typeof window === 'undefined') {
+    return 1.5;
+  }
+  const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+  return coarse || window.innerWidth < 768 ? 1.0 : 1.5;
+}
 
 export const MONO = '"JetBrains Mono", ui-monospace, monospace';
 export const SANS = '"Space Grotesk", ui-sans-serif, system-ui, sans-serif';
@@ -25,16 +32,17 @@ export function createSurfaceCanvas(): {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D | null;
 } {
+  const resolution = surfaceResolution();
   const canvas = document.createElement('canvas');
-  canvas.width = Math.round(DEMO_W * RESOLUTION);
-  canvas.height = Math.round(DEMO_H * RESOLUTION);
+  canvas.width = Math.round(DEMO_W * resolution);
+  canvas.height = Math.round(DEMO_H * resolution);
   let ctx: CanvasRenderingContext2D | null = null;
   try {
     ctx = canvas.getContext('2d');
   } catch {
     ctx = null;
   }
-  ctx?.scale(RESOLUTION, RESOLUTION);
+  ctx?.scale(resolution, resolution);
   return { canvas, ctx };
 }
 

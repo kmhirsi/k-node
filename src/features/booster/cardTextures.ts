@@ -779,9 +779,9 @@ function drawBack(ctx: CanvasRenderingContext2D, logo: HTMLImageElement | null):
  * satin foil colored inner plate, raised metallic bezel around the live demo window,
  * and subtle recessed metallic Dex strip.
  */
-export function createCardPbrMaps(): CardPbrMaps {
-  const w = 384;
-  const h = 536;
+export function createCardPbrMaps(compact = false): CardPbrMaps {
+  const w = compact ? 256 : 384;
+  const h = compact ? 358 : 536;
   const sx = w / CARD_TEX_W;
   const sy = h / CARD_TEX_H;
   const bX = BORDER * sx;
@@ -907,7 +907,7 @@ export function createCardPbrMaps(): CardPbrMaps {
   for (const tex of [roughnessMap, metalnessMap, normalMap]) {
     tex.minFilter = LinearMipmapLinearFilter;
     tex.magFilter = LinearFilter;
-    tex.anisotropy = 8;
+    tex.anisotropy = compact ? 4 : 8;
     tex.needsUpdate = true;
   }
 
@@ -923,26 +923,75 @@ export function createCardPbrMaps(): CardPbrMaps {
   };
 }
 
+export interface SharedCardBack {
+  readonly texture: CanvasTexture;
+  dispose(): void;
+}
+
+/** Single shared card back texture reused by all cards in the deck (saves 3x texture uploads & VRAM). */
+export function createSharedCardBack(compact = false): SharedCardBack {
+  const scale = compact ? 0.7 : 1;
+  const backCanvas = document.createElement('canvas');
+  backCanvas.width = Math.round(CARD_TEX_W * scale);
+  backCanvas.height = Math.round(CARD_TEX_H * scale);
+
+  const texture = new CanvasTexture(backCanvas);
+  texture.colorSpace = SRGBColorSpace;
+  texture.minFilter = LinearMipmapLinearFilter;
+  texture.magFilter = LinearFilter;
+  texture.anisotropy = compact ? 4 : 8;
+
+  let logo: HTMLImageElement | null = null;
+  function redrawBack(): void {
+    const bCtx = backCanvas.getContext('2d');
+    if (bCtx) {
+      bCtx.setTransform(scale, 0, 0, scale, 0, 0);
+      drawBack(bCtx, logo);
+    }
+    texture.needsUpdate = true;
+  }
+
+  redrawBack();
+
+  if (typeof Image !== 'undefined') {
+    logo = new Image();
+    logo.addEventListener('load', redrawBack);
+    logo.src = '/logos/k-node.svg';
+  }
+  if (typeof document !== 'undefined' && document.fonts?.ready) {
+    void document.fonts.ready.then(redrawBack);
+  }
+
+  return {
+    texture,
+    dispose(): void {
+      texture.dispose();
+    },
+  };
+}
+
 export function createCardTextures(
   card: ProjectCardData,
   index: number,
   total: number,
+  options: { readonly sharedBack?: CanvasTexture; readonly compact?: boolean } = {},
 ): CardTextures {
+  const compact = options.compact ?? false;
+  const scale = compact ? 0.7 : 1;
+
   const frontCanvas = document.createElement('canvas');
-  frontCanvas.width = CARD_TEX_W;
-  frontCanvas.height = CARD_TEX_H;
-  const backCanvas = document.createElement('canvas');
-  backCanvas.width = CARD_TEX_W;
-  backCanvas.height = CARD_TEX_H;
+  frontCanvas.width = Math.round(CARD_TEX_W * scale);
+  frontCanvas.height = Math.round(CARD_TEX_H * scale);
 
   const front = new CanvasTexture(frontCanvas);
-  const back = new CanvasTexture(backCanvas);
-  for (const tex of [front, back]) {
-    tex.colorSpace = SRGBColorSpace;
-    tex.minFilter = LinearMipmapLinearFilter;
-    tex.magFilter = LinearFilter;
-    tex.anisotropy = 8;
-  }
+  front.colorSpace = SRGBColorSpace;
+  front.minFilter = LinearMipmapLinearFilter;
+  front.magFilter = LinearFilter;
+  front.anisotropy = compact ? 4 : 8;
+
+  const ownsBack = !options.sharedBack;
+  const ownedBack = ownsBack ? createSharedCardBack(compact) : null;
+  const back = options.sharedBack ?? ownedBack!.texture;
 
   let logo: HTMLImageElement | null = null;
   let hoveredMove = -1;
@@ -951,6 +1000,7 @@ export function createCardTextures(
   function redrawFront(): void {
     const fCtx = frontCanvas.getContext('2d');
     if (fCtx) {
+      fCtx.setTransform(scale, 0, 0, scale, 0, 0);
       drawFront(fCtx, card, index, total, logo, hoveredMove, activeMove);
     }
     front.needsUpdate = true;
@@ -958,11 +1008,6 @@ export function createCardTextures(
 
   function redraw(): void {
     redrawFront();
-    const bCtx = backCanvas.getContext('2d');
-    if (bCtx) {
-      drawBack(bCtx, logo);
-    }
-    back.needsUpdate = true;
   }
 
   function setMoveState(hovered: number, active: number): void {
@@ -974,15 +1019,15 @@ export function createCardTextures(
     redrawFront();
   }
 
-  redraw();
+  redrawFront();
 
   if (typeof Image !== 'undefined') {
     logo = new Image();
-    logo.addEventListener('load', redraw);
+    logo.addEventListener('load', redrawFront);
     logo.src = '/logos/k-node.svg';
   }
   if (typeof document !== 'undefined' && document.fonts?.ready) {
-    void document.fonts.ready.then(redraw);
+    void document.fonts.ready.then(redrawFront);
   }
 
   return {
@@ -992,7 +1037,7 @@ export function createCardTextures(
     redraw,
     dispose(): void {
       front.dispose();
-      back.dispose();
+      ownedBack?.dispose();
     },
   };
 }

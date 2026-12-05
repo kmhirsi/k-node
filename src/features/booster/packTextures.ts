@@ -361,13 +361,13 @@ function drawBackArtwork(
   }
 }
 
-function createMaterialMaps(): {
+function createMaterialMaps(compact: boolean): {
   roughnessMap: CanvasTexture;
   metalnessMap: CanvasTexture;
   normalMap: CanvasTexture;
 } {
-  const w = 512;
-  const h = 768;
+  const w = compact ? 256 : 512;
+  const h = compact ? 384 : 768;
 
   // 1. Roughness Map (bright = matte carbon, dark = glossy foil/crimps)
   const roughCanvas = document.createElement('canvas');
@@ -493,23 +493,27 @@ function createMaterialMaps(): {
   for (const tex of [roughnessMap, metalnessMap, normalMap]) {
     tex.minFilter = LinearMipmapLinearFilter;
     tex.magFilter = LinearFilter;
-    tex.anisotropy = 8;
+    tex.anisotropy = compact ? 4 : 8;
     tex.needsUpdate = true;
   }
 
   return { roughnessMap, metalnessMap, normalMap };
 }
 
-export function createPackTextures(cardCount: number): PackTextureBundle {
-  const w = 1024;
-  const h = 1536;
+export function createPackTextures(cardCount: number, compact = false): PackTextureBundle {
+  const logicalW = 1024;
+  const logicalH = 1536;
+  const scale = compact ? 0.625 : 1;
+  const w = Math.round(logicalW * scale);
+  const h = Math.round(logicalH * scale);
 
   const frontCanvas = document.createElement('canvas');
   frontCanvas.width = w;
   frontCanvas.height = h;
   const frontCtx = frontCanvas.getContext('2d');
   if (frontCtx) {
-    drawFrontArtwork(frontCtx, w, h, cardCount, null);
+    frontCtx.setTransform(scale, 0, 0, scale, 0, 0);
+    drawFrontArtwork(frontCtx, logicalW, logicalH, cardCount, null);
   }
 
   const backCanvas = document.createElement('canvas');
@@ -517,32 +521,34 @@ export function createPackTextures(cardCount: number): PackTextureBundle {
   backCanvas.height = h;
   const backCtx = backCanvas.getContext('2d');
   if (backCtx) {
-    drawBackArtwork(backCtx, w, h, cardCount);
+    backCtx.setTransform(scale, 0, 0, scale, 0, 0);
+    drawBackArtwork(backCtx, logicalW, logicalH, cardCount);
   }
 
   const frontMap = new CanvasTexture(frontCanvas);
   frontMap.colorSpace = SRGBColorSpace;
   frontMap.minFilter = LinearMipmapLinearFilter;
   frontMap.magFilter = LinearFilter;
-  frontMap.anisotropy = 8;
+  frontMap.anisotropy = compact ? 4 : 8;
 
   const backMap = new CanvasTexture(backCanvas);
   backMap.colorSpace = SRGBColorSpace;
   backMap.minFilter = LinearMipmapLinearFilter;
   backMap.magFilter = LinearFilter;
-  backMap.anisotropy = 8;
+  backMap.anisotropy = compact ? 4 : 8;
 
   // Upgrade center emblem with exact /logos/k-node.svg once loaded
   if (typeof Image !== 'undefined' && frontCtx) {
     const logoImg = new Image();
     logoImg.addEventListener('load', () => {
-      drawFrontArtwork(frontCtx, w, h, cardCount, logoImg);
+      frontCtx.setTransform(scale, 0, 0, scale, 0, 0);
+      drawFrontArtwork(frontCtx, logicalW, logicalH, cardCount, logoImg);
       frontMap.needsUpdate = true;
     });
     logoImg.src = '/logos/k-node.svg';
   }
 
-  const { roughnessMap, metalnessMap, normalMap } = createMaterialMaps();
+  const { roughnessMap, metalnessMap, normalMap } = createMaterialMaps(compact);
 
   return {
     frontMap,
