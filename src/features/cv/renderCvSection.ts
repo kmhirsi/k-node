@@ -1,6 +1,8 @@
 import { renderMailIcon, renderOrgLogo, renderSkillIcon } from '../../components/logos';
 import type { CvData, SiteProfile } from '../../data/site';
 
+declare const APP_BUILD_DATE: string;
+
 function esc(value: string): string {
   return value
     .replaceAll('&', '&amp;')
@@ -9,7 +11,11 @@ function esc(value: string): string {
     .replaceAll('"', '&quot;');
 }
 
-export function renderCvSection(cv: CvData, profile: SiteProfile): string {
+export function renderCvSection(
+  cv: CvData,
+  profile: SiteProfile,
+  lastUpdated: string = APP_BUILD_DATE,
+): string {
   return `
     <div class="flex flex-wrap items-end justify-between gap-4">
       <div class="space-y-2">
@@ -99,7 +105,11 @@ export function renderCvSection(cv: CvData, profile: SiteProfile): string {
 
     <footer class="pt-8 border-t border-[#232c30] flex flex-wrap items-center justify-between gap-3 font-mono text-xs text-[#85939a]">
       <span>${esc(profile.name)} · ${esc(profile.domain)}</span>
-      <span>${esc(profile.location)}</span>
+      <div class="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <span>${esc(profile.location)}</span>
+        <span class="text-[#232c30]">·</span>
+        <span class="tabular-nums">Updated ${esc(lastUpdated)}</span>
+      </div>
     </footer>
   `;
 }
