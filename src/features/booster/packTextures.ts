@@ -366,8 +366,11 @@ function createMaterialMaps(compact: boolean): {
   metalnessMap: CanvasTexture;
   normalMap: CanvasTexture;
 } {
-  const w = compact ? 256 : 512;
-  const h = compact ? 384 : 768;
+  const logicalW = 512;
+  const logicalH = 768;
+  const mapScale = compact ? 0.5 : 1;
+  const w = Math.round(logicalW * mapScale);
+  const h = Math.round(logicalH * mapScale);
 
   // 1. Roughness Map (bright = matte carbon, dark = glossy foil/crimps)
   const roughCanvas = document.createElement('canvas');
@@ -375,24 +378,30 @@ function createMaterialMaps(compact: boolean): {
   roughCanvas.height = h;
   const rCtx = roughCanvas.getContext('2d');
   if (rCtx) {
+    rCtx.setTransform(mapScale, 0, 0, mapScale, 0, 0);
     rCtx.fillStyle = 'rgb(162, 162, 162)'; // ~0.63 matte carbon body
-    rCtx.fillRect(0, 0, w, h);
+    rCtx.fillRect(0, 0, logicalW, logicalH);
 
     // Satin brushed aluminum crimp strips top & bottom (wider specular lobe avoids strobing)
     rCtx.fillStyle = 'rgb(108, 108, 108)'; // ~0.42 satin foil
-    rCtx.fillRect(0, 0, w, Math.round(h * 0.088));
-    rCtx.fillRect(0, Math.round(h * 0.914), w, h - Math.round(h * 0.914));
+    rCtx.fillRect(0, 0, logicalW, Math.round(logicalH * 0.088));
+    rCtx.fillRect(
+      0,
+      Math.round(logicalH * 0.914),
+      logicalW,
+      logicalH - Math.round(logicalH * 0.914),
+    );
 
     // Semi-glossy metallic framing & center medallion ring
-    const tearY = Math.round(h * TEAR_V_FROM_TOP);
+    const tearY = Math.round(logicalH * TEAR_V_FROM_TOP);
     rCtx.strokeStyle = 'rgb(52, 52, 52)';
     rCtx.lineWidth = 6;
-    rCtx.strokeRect(29, tearY + 21, w - 58, Math.round(h * 0.875) - (tearY + 21));
+    rCtx.strokeRect(29, tearY + 21, logicalW - 58, Math.round(logicalH * 0.875) - (tearY + 21));
 
     rCtx.strokeStyle = 'rgb(48, 48, 48)';
     rCtx.lineWidth = 10;
     rCtx.beginPath();
-    rCtx.arc(w / 2, tearY + 21 + 165, 72, 0, Math.PI * 2);
+    rCtx.arc(logicalW / 2, tearY + 21 + 165, 72, 0, Math.PI * 2);
     rCtx.stroke();
   }
 
@@ -402,24 +411,30 @@ function createMaterialMaps(compact: boolean): {
   metalCanvas.height = h;
   const mCtx = metalCanvas.getContext('2d');
   if (mCtx) {
+    mCtx.setTransform(mapScale, 0, 0, mapScale, 0, 0);
     mCtx.fillStyle = 'rgb(76, 76, 76)'; // ~0.30 brushed dark metallic carbon
-    mCtx.fillRect(0, 0, w, h);
+    mCtx.fillRect(0, 0, logicalW, logicalH);
 
     // Brushed metallic heat-seal crimps
     mCtx.fillStyle = 'rgb(196, 196, 196)'; // ~0.77 satin aluminum foil
-    mCtx.fillRect(0, 0, w, Math.round(h * 0.088));
-    mCtx.fillRect(0, Math.round(h * 0.914), w, h - Math.round(h * 0.914));
+    mCtx.fillRect(0, 0, logicalW, Math.round(logicalH * 0.088));
+    mCtx.fillRect(
+      0,
+      Math.round(logicalH * 0.914),
+      logicalW,
+      logicalH - Math.round(logicalH * 0.914),
+    );
 
     // Metallic foil frame & center crest ring
-    const tearY = Math.round(h * TEAR_V_FROM_TOP);
+    const tearY = Math.round(logicalH * TEAR_V_FROM_TOP);
     mCtx.strokeStyle = 'rgb(220, 220, 220)';
     mCtx.lineWidth = 6;
-    mCtx.strokeRect(29, tearY + 21, w - 58, Math.round(h * 0.875) - (tearY + 21));
+    mCtx.strokeRect(29, tearY + 21, logicalW - 58, Math.round(logicalH * 0.875) - (tearY + 21));
 
     mCtx.strokeStyle = 'rgb(225, 225, 225)';
     mCtx.lineWidth = 10;
     mCtx.beginPath();
-    mCtx.arc(w / 2, tearY + 21 + 165, 72, 0, Math.PI * 2);
+    mCtx.arc(logicalW / 2, tearY + 21 + 165, 72, 0, Math.PI * 2);
     mCtx.stroke();
   }
 
