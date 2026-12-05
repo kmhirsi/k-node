@@ -18,7 +18,6 @@ function assertNoPiiOrConfidentialData(text: string): void {
   expect(text).not.toMatch(/\b(?:rue|avenue|chemin|route|strasse)\s+[a-z\u00C0-\u024F\s'-]+\d+/i);
   expect(text).not.toMatch(/\.pdf\b/i);
   expect(text).not.toMatch(/\b(?:date of birth|nationality\s*:|\d{2}\s+years?\s+old)\b/i);
-  expect(text).not.toMatch(/\blogitech\b/i);
   expect(text).not.toMatch(/\b(?:nda-restricted|internal\s+only)\b/i);
 }
 

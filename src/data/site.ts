@@ -75,6 +75,12 @@ interface CvLanguageItem {
   readonly level: string;
 }
 
+interface CvConnectLink {
+  readonly label: string;
+  readonly href: string;
+  readonly external?: boolean;
+}
+
 export interface CvData {
   readonly summary: string;
   readonly notice: string;
@@ -84,8 +90,12 @@ export interface CvData {
   readonly education: readonly CvEducationItem[];
   readonly skills: readonly CvSkillGroup[];
   readonly languages: readonly CvLanguageItem[];
+  readonly connect: readonly CvConnectLink[];
 }
 
+const GITHUB_URL = 'https://github.com/kmhirsi';
+const LINKEDIN_URL = "https://linkedin.com/in/m'hirsi-khalil";
+const EMAIL_HREF = 'mailto:khalil.mhirsi@hotmail.com';
 const REQUEST_CV_HREF =
   'mailto:khalil.mhirsi@hotmail.com?subject=Request%20CV%20%E2%80%94%20k-node.ch';
 
@@ -97,9 +107,9 @@ export const SITE_PROFILE: SiteProfile = {
     'Welcome to my corner of the internet. I build reliable systems, interactive developer tools, applied ML prototypes, and self-hosted infrastructure running quietly behind k-node.ch.',
   region: 'Switzerland',
   links: {
-    github: 'https://github.com/kmhirsi',
-    linkedin: "https://linkedin.com/in/m'hirsi-khalil",
-    email: 'mailto:khalil.mhirsi@hotmail.com',
+    github: GITHUB_URL,
+    linkedin: LINKEDIN_URL,
+    email: EMAIL_HREF,
     requestCv: REQUEST_CV_HREF,
   },
   sections: [
@@ -231,62 +241,93 @@ export const PROJECT_CARDS: readonly ProjectCardData[] = [
 
 export const CV_DATA: CvData = {
   summary:
-    'Software and applied AI engineer focused on reliable TypeScript & Python systems, real-time interactive interfaces, computer vision tooling, and pragmatic self-hosted infrastructure.',
+    'EPFL Computer Science graduate engineer focused on software systems, applied AI/ML, computer vision tooling, and reliable self-hosted infrastructure.',
   notice:
-    'This public summary omits personal contact details and confidential employer specifics. Use Request CV for the full document.',
+    'Public-safe overview omitting personal phone, street address, and confidential employer details. Use Request Full CV for the complete document.',
   requestCvHref: REQUEST_CV_HREF,
-  requestCvLabel: 'Request CV',
+  requestCvLabel: 'Request Full CV',
   experience: [
     {
-      role: 'Software & Applied AI Engineer',
-      organization: 'Consumer Hardware & Software R&D (NDA-Safe Summary)',
-      period: 'Recent',
-      scope: 'Production engineering, prototyping, and developer tooling',
+      role: 'Software & Applied AI Intern',
+      organization: 'Logitech',
+      period: 'Internship',
+      scope: 'Public-safe engineering & prototyping summary',
       highlights: [
-        'Designed and shipped full-stack engineering tools and evaluation workflows in TypeScript and Python.',
-        'Built computer vision and ML prototyping pipelines with reproducible benchmarking and automated quality gates.',
-        'Collaborated across firmware, cloud, and product teams to turn research prototypes into maintainable software.',
+        'Built full-stack developer tooling and reproducible evaluation workflows in TypeScript and Python.',
+        'Contributed to computer vision and applied ML prototyping pipelines with automated quality checks.',
+        'Collaborated across engineering teams to deliver maintainable prototype software.',
       ],
     },
     {
-      role: 'Independent Systems & Infrastructure Builder',
-      organization: 'k-node.ch Self-Hosted Lab',
-      period: 'Ongoing',
-      scope: 'Linux VPS operations, networking, and static web architecture',
+      role: 'ServiceNow Developer & IT Support',
+      organization: 'EPFL',
+      period: 'Campus Staff',
+      scope: 'Workflow automation & technical support',
       highlights: [
-        'Operate a low-footprint containerized Ubuntu VPS behind Caddy auto-TLS, WireGuard, and Tailscale mesh networking.',
-        'Build zero-bloat web applications with strict TypeScript, automated testing, and reproducible container deployments.',
+        'Developed and maintained ServiceNow catalog workflows, forms, and scripted automation for campus IT operations.',
+        'Provided hands-on hardware, OS, and network troubleshooting across Linux, macOS, and Windows systems.',
+      ],
+    },
+    {
+      role: 'CS-200 Teaching Assistant',
+      organization: 'EPFL',
+      period: 'Teaching',
+      scope: 'Undergraduate computer science coursework',
+      highlights: [
+        'Mentored undergraduate students during weekly CS-200 lab sessions on software design and debugging.',
+        'Reviewed code submissions and gave structured feedback on correctness, modularity, and testing.',
+      ],
+    },
+    {
+      role: 'IT Support & Infrastructure Member',
+      organization: 'PolyJapan',
+      period: 'Student Association',
+      scope: 'Event IT, networking & web services',
+      highlights: [
+        'Supported web services, local networking, and on-site technical operations for large campus events.',
+        'Kept association tooling reliable under live event schedules.',
       ],
     },
   ],
   education: [
     {
-      degree: 'Engineering & Computer Science Studies',
-      institution: 'Swiss Higher Technical Education',
-      period: 'Completed',
-      focus: 'Software Engineering, Algorithms, Machine Learning & Distributed Systems',
+      degree: 'MSc in Computer Science',
+      institution: 'EPFL',
+      period: 'Master',
+      focus: 'Machine Learning, Computer Vision, Distributed Systems & Software Engineering',
+    },
+    {
+      degree: 'BSc in Computer Science',
+      institution: 'EPFL',
+      period: 'Bachelor',
+      focus: 'Algorithms, Systems Programming, Databases, Networking & Theoretical CS',
     },
   ],
   skills: [
     {
       category: 'Languages',
-      items: ['TypeScript', 'Python', 'C++', 'SQL', 'Bash'],
+      items: ['TypeScript', 'Python', 'Java', 'Scala', 'C / C++', 'SQL', 'Bash'],
     },
     {
-      category: 'Web & Interactive',
-      items: ['Vite', 'Tailwind CSS', 'HTML5 Canvas', 'Web APIs', 'Vitest'],
+      category: 'Web & Platform',
+      items: ['Vite', 'Tailwind CSS', 'ServiceNow', 'HTML5 Canvas', 'REST APIs', 'Vitest'],
     },
     {
       category: 'Applied AI & Vision',
       items: ['PyTorch', 'Computer Vision', 'LLM Tooling', 'Evaluation Harnesses'],
     },
     {
-      category: 'Infrastructure',
-      items: ['Docker', 'Caddy', 'Linux', 'WireGuard', 'Tailscale', 'GitHub Actions'],
+      category: 'Systems & Infrastructure',
+      items: ['Linux', 'Docker', 'Caddy', 'WireGuard', 'Tailscale', 'GitHub Actions'],
     },
   ],
   languages: [
-    { name: 'English', level: 'Professional working proficiency' },
     { name: 'French', level: 'Fluent' },
+    { name: 'English', level: 'Professional working proficiency' },
+  ],
+  connect: [
+    { label: 'GitHub', href: GITHUB_URL, external: true },
+    { label: 'LinkedIn', href: LINKEDIN_URL, external: true },
+    { label: 'Email', href: EMAIL_HREF },
   ],
 };
