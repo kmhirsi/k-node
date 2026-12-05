@@ -59,11 +59,12 @@ export function mountTopology(
           ${renderServiceLogo('knode', 'w-4 h-4')}
           <span class="text-[#f1f4f5] font-medium">k-node topology</span>
         </div>
-        <span class="text-[#85939a]">Drag to orbit · Hover to inspect · Click to open</span>
+        <span class="hidden sm:inline text-[#85939a]">Drag to orbit · Hover to inspect · Click to open</span>
+        <span class="sm:hidden text-[#85939a]">Drag to orbit · Tap to inspect</span>
       </div>
 
-      <div class="relative h-[400px] sm:h-[460px] lg:h-[520px] xl:h-[580px] 2xl:h-[660px] w-full bg-[#0a0d0f]">
-        <canvas data-topo-canvas class="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing"></canvas>
+      <div class="relative h-[340px] sm:h-[460px] lg:h-[520px] xl:h-[580px] 2xl:h-[660px] w-full bg-[#0a0d0f]">
+        <canvas data-topo-canvas class="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing touch-pan-y"></canvas>
       </div>
 
       <div class="px-4 sm:px-5 py-4 border-t border-[#232c30] bg-[#111517] space-y-1.5">
@@ -233,10 +234,87 @@ export function mountTopology(
     }
   };
 
+  let touchPointerId = -1;
+  let touchStartX = 0;
+  let touchStartY = 0;
+  let touchLocked = false;
+  let touchMoved = 0;
+
+  const onPointerDown = (e: PointerEvent): void => {
+    if (e.pointerType !== 'touch') {
+      return;
+    }
+    touchPointerId = e.pointerId;
+    touchStartX = e.clientX;
+    touchStartY = e.clientY;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    touchLocked = false;
+    touchMoved = 0;
+  };
+  const onPointerMove = (e: PointerEvent): void => {
+    if (e.pointerType !== 'touch' || e.pointerId !== touchPointerId) {
+      return;
+    }
+    const dxTotal = e.clientX - touchStartX;
+    const dyTotal = e.clientY - touchStartY;
+    touchMoved = Math.max(touchMoved, Math.hypot(dxTotal, dyTotal));
+    if (!touchLocked) {
+      if (Math.abs(dyTotal) > 12 && Math.abs(dyTotal) > Math.abs(dxTotal)) {
+        touchPointerId = -1;
+        dragging = false;
+        return;
+      }
+      if (Math.abs(dxTotal) > 10 && Math.abs(dxTotal) >= Math.abs(dyTotal) * 1.1) {
+        touchLocked = true;
+        dragging = true;
+        canvas?.setPointerCapture?.(e.pointerId);
+      } else {
+        return;
+      }
+    }
+    const dx = e.clientX - lastX;
+    const dy = e.clientY - lastY;
+    targetYaw += dx * 0.009;
+    targetPitch = Math.max(-0.95, Math.min(0.95, targetPitch + dy * 0.007));
+    lastX = e.clientX;
+    lastY = e.clientY;
+  };
+  const onPointerUp = (e: PointerEvent): void => {
+    if (e.pointerType !== 'touch' || e.pointerId !== touchPointerId) {
+      return;
+    }
+    const wasTap = !touchLocked && touchMoved < 16;
+    touchPointerId = -1;
+    touchLocked = false;
+    dragging = false;
+    if (canvas?.hasPointerCapture?.(e.pointerId)) {
+      canvas.releasePointerCapture?.(e.pointerId);
+    }
+    if (wasTap && canvas) {
+      const rect = canvas.getBoundingClientRect();
+      const hit = hitTestNode(lastProjected, e.clientX - rect.left, e.clientY - rect.top);
+      if (hit) {
+        selectNode(hit.id);
+      }
+    }
+  };
+  const onPointerCancel = (e: PointerEvent): void => {
+    if (e.pointerId === touchPointerId) {
+      touchPointerId = -1;
+      touchLocked = false;
+      dragging = false;
+    }
+  };
+
   canvas?.addEventListener('mousedown', onMouseDown);
   canvas?.addEventListener('mousemove', onCanvasHover);
   canvas?.addEventListener('mouseleave', onCanvasLeave);
   canvas?.addEventListener('click', onCanvasClick);
+  canvas?.addEventListener('pointerdown', onPointerDown);
+  canvas?.addEventListener('pointermove', onPointerMove);
+  window.addEventListener('pointerup', onPointerUp);
+  window.addEventListener('pointercancel', onPointerCancel);
   window.addEventListener('mouseup', onMouseUp);
   window.addEventListener('mousemove', onWindowMove);
   window.addEventListener('resize', resize);
@@ -406,6 +484,10 @@ export function mountTopology(
     canvas?.removeEventListener('mousemove', onCanvasHover);
     canvas?.removeEventListener('mouseleave', onCanvasLeave);
     canvas?.removeEventListener('click', onCanvasClick);
+    canvas?.removeEventListener('pointerdown', onPointerDown);
+    canvas?.removeEventListener('pointermove', onPointerMove);
+    window.removeEventListener('pointerup', onPointerUp);
+    window.removeEventListener('pointercancel', onPointerCancel);
     window.removeEventListener('mouseup', onMouseUp);
     window.removeEventListener('mousemove', onWindowMove);
     window.removeEventListener('resize', resize);

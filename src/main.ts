@@ -41,16 +41,16 @@ function esc(value: string): string {
 export function mountApp(container: HTMLElement): () => void {
   container.innerHTML = `
     <header class="sticky top-0 z-40 w-full border-b border-[#232c30] bg-[#0a0c0d]/95 backdrop-blur-md">
-      <div class="w-full max-w-[min(94vw,2200px)] mx-auto px-5 sm:px-8 lg:px-12 2xl:px-16 h-14 flex items-center justify-between gap-4">
-        <a href="#corner" class="flex items-center gap-2.5 font-mono text-xs sm:text-sm shrink-0">
+      <div class="w-full sm:max-w-[min(94vw,2200px)] mx-auto px-4 sm:px-8 lg:px-12 2xl:px-16 h-14 flex items-center justify-between gap-3 sm:gap-4">
+        <a href="#corner" aria-label="${esc(SITE_PROFILE.domain)}" class="flex items-center gap-2.5 font-mono text-xs sm:text-sm shrink-0">
           ${renderServiceLogo('knode', 'w-5 h-5')}
-          <span class="font-semibold text-[#f1f4f5] tracking-tight">${esc(SITE_PROFILE.domain)}</span>
+          <span class="hidden sm:inline font-semibold text-[#f1f4f5] tracking-tight">${esc(SITE_PROFILE.domain)}</span>
         </a>
 
-        <nav aria-label="Primary sections" class="flex items-center h-full gap-5 sm:gap-8 font-mono text-xs sm:text-sm overflow-x-auto whitespace-nowrap">
-          <a href="#corner" data-nav-sec="corner" class="nav-link active h-full inline-flex items-center transition">01 · Corner</a>
-          <a href="#projects" data-nav-sec="projects" class="nav-link h-full inline-flex items-center transition">02 · Projects</a>
-          <a href="#cv" data-nav-sec="cv" class="nav-link h-full inline-flex items-center transition">03 · Background</a>
+        <nav aria-label="Primary sections" class="flex items-center h-full gap-4 sm:gap-8 font-mono text-xs sm:text-sm overflow-x-auto no-scrollbar whitespace-nowrap">
+          <a href="#corner" data-nav-sec="corner" class="nav-link active h-full inline-flex items-center transition"><span class="hidden sm:inline">01 ·&nbsp;</span>Corner</a>
+          <a href="#projects" data-nav-sec="projects" class="nav-link h-full inline-flex items-center transition"><span class="hidden sm:inline">02 ·&nbsp;</span>Projects</a>
+          <a href="#cv" data-nav-sec="cv" class="nav-link h-full inline-flex items-center transition"><span class="hidden sm:inline">03 ·&nbsp;</span>Background</a>
         </nav>
 
         <div class="flex items-center gap-3 sm:gap-4 font-mono text-xs shrink-0 text-[#85939a]">
@@ -67,25 +67,25 @@ export function mountApp(container: HTMLElement): () => void {
       </div>
     </header>
 
-    <main class="w-full max-w-[min(94vw,2200px)] mx-auto px-5 sm:px-8 lg:px-12 2xl:px-16 divide-y divide-[#232c30]">
-      <section id="corner" class="relative z-10 py-14 sm:py-20 xl:py-24">
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 xl:gap-14 items-center">
-          <div class="lg:col-span-5 2xl:col-span-4 space-y-6">
+    <main class="w-full sm:max-w-[min(94vw,2200px)] mx-auto px-4 sm:px-8 lg:px-12 2xl:px-16 divide-y divide-[#232c30] overflow-x-clip">
+      <section id="corner" class="relative z-10 py-10 sm:py-20 xl:py-24">
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 sm:gap-10 xl:gap-14 items-center">
+          <div class="lg:col-span-5 2xl:col-span-4 space-y-5 sm:space-y-6">
             <div class="font-mono text-xs text-[#85939a] uppercase tracking-[0.16em]">
               01 · Lausanne, Switzerland
             </div>
 
-            <div class="flex items-center gap-5">
+            <div class="flex items-center gap-4 sm:gap-5">
               <img
                 src="${esc(SITE_PROFILE.avatarUrl)}"
                 alt="${esc(SITE_PROFILE.name)}"
-                class="w-20 h-20 sm:w-24 sm:h-24 2xl:w-28 2xl:h-28 rounded-full object-cover border border-[#232c30] shrink-0 select-none"
+                class="w-16 h-16 sm:w-24 sm:h-24 2xl:w-28 2xl:h-28 rounded-full object-cover border border-[#232c30] shrink-0 select-none"
               />
-              <div class="space-y-2.5 min-w-0">
-                <h1 class="text-4xl sm:text-5xl 2xl:text-6xl font-bold tracking-tight text-[#f1f4f5] leading-[1.03]">
+              <div class="space-y-2 sm:space-y-2.5 min-w-0">
+                <h1 class="text-3xl sm:text-5xl 2xl:text-6xl font-bold tracking-tight text-[#f1f4f5] leading-[1.03]">
                   ${esc(SITE_PROFILE.name)}
                 </h1>
-                <div class="flex flex-wrap items-center gap-3.5 font-mono text-xs sm:text-sm text-[#c5cfd4]">
+                <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 sm:gap-3.5 font-mono text-xs sm:text-sm text-[#c5cfd4]">
                   <span class="inline-flex items-center gap-2">
                     ${renderLogitechLogo('h-4 w-auto')}
                     <span>Software Engineer</span>

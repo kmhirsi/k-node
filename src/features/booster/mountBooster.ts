@@ -102,7 +102,7 @@ export function mountBooster(
 
     <div class="relative">
       <div data-stage class="relative w-full h-[460px] sm:h-[560px] lg:h-[640px] 2xl:h-[740px] select-none">
-        <canvas data-pack-canvas class="absolute z-0 inset-0 w-full h-full lg:inset-auto lg:-top-36 lg:h-[calc(100%+18rem)] lg:left-1/2 lg:-translate-x-1/2 lg:w-[100vw] max-w-none block touch-pan-y"></canvas>
+        <canvas data-pack-canvas class="absolute z-0 inset-0 w-full h-full max-w-full lg:inset-auto lg:-top-36 lg:h-[calc(100%+18rem)] lg:left-1/2 lg:-translate-x-1/2 lg:w-[100vw] lg:max-w-none block touch-pan-y"></canvas>
 
         <div data-pack-hint class="absolute z-10 inset-x-0 bottom-1 sm:-bottom-4 flex flex-col items-center gap-2.5 pointer-events-none">
           <div class="w-48 sm:w-52 h-[2px] bg-[#232c30] overflow-hidden rounded-full" aria-hidden="true">
