@@ -20,6 +20,14 @@ describe('mountApp', () => {
     expect(container.textContent).not.toMatch(/\b07[5-9]\s?\d{3}/);
     expect(container.textContent).not.toMatch(/\b(Chemin|Rue|Avenue)\s+[A-Z]/);
 
+    const sheet = container.querySelector<HTMLElement>('[data-mobile-menu]');
+    const toggle = container.querySelector<HTMLButtonElement>('[data-mobile-menu-toggle]');
+    expect(sheet?.classList.contains('hidden')).toBe(true);
+    toggle?.click();
+    expect(sheet?.classList.contains('hidden')).toBe(false);
+    container.querySelector<HTMLButtonElement>('[data-mobile-menu-close]')?.click();
+    expect(sheet?.classList.contains('hidden')).toBe(true);
+
     cleanup();
   });
 });
