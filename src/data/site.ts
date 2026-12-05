@@ -28,6 +28,8 @@ export interface TopologyNode {
   readonly status: 'online' | 'mesh';
   readonly position: readonly [number, number, number];
   readonly description: string;
+  readonly exposure?: string;
+  readonly publicUrl?: string;
 }
 
 export interface TopologyEdge {
@@ -110,21 +112,24 @@ export const SITE_PROFILE: SiteProfile = {
 export const TOPOLOGY_NODES: readonly TopologyNode[] = [
   {
     id: 'caddy',
-    label: 'Caddy Edge',
+    label: 'Caddy :443',
     role: 'Reverse Proxy & Auto-TLS',
     kind: 'edge',
     status: 'online',
     position: [0, 0.9, 0],
     description: 'Terminates HTTPS for k-node.ch and routes traffic to isolated local containers.',
+    exposure: 'Public Edge · :443',
   },
   {
     id: 'ptcg',
-    label: 'PTCG Hub',
-    role: 'Web Application',
+    label: 'ptcg.k-node.ch',
+    role: 'Public Web Application',
     kind: 'service',
     status: 'online',
     position: [-1.6, 0.25, 0.85],
     description: 'Self-hosted card collection and deck utility served behind the edge proxy.',
+    exposure: 'Public HTTPS',
+    publicUrl: 'https://ptcg.k-node.ch',
   },
   {
     id: 'vaultwarden',
@@ -134,6 +139,7 @@ export const TOPOLOGY_NODES: readonly TopologyNode[] = [
     status: 'online',
     position: [-1.35, -0.75, -0.9],
     description: 'Lightweight encrypted password vault running on the VPS.',
+    exposure: 'Private · Auth-Gated',
   },
   {
     id: 'beszel',
@@ -143,6 +149,7 @@ export const TOPOLOGY_NODES: readonly TopologyNode[] = [
     status: 'online',
     position: [1.45, 0.3, 0.75],
     description: 'Low-overhead CPU, memory, and container health monitoring.',
+    exposure: 'Private · Admin Only',
   },
   {
     id: 'wireguard',
@@ -152,6 +159,7 @@ export const TOPOLOGY_NODES: readonly TopologyNode[] = [
     status: 'online',
     position: [0.15, -0.95, 1.25],
     description: 'Kernel-level VPN gateway for private administration and home routing.',
+    exposure: 'Private · UDP Tunnel',
   },
   {
     id: 'rustdesk',
@@ -161,15 +169,17 @@ export const TOPOLOGY_NODES: readonly TopologyNode[] = [
     status: 'online',
     position: [1.4, -0.65, -0.85],
     description: 'Self-hosted rendezvous and relay server for low-latency remote sessions.',
+    exposure: 'Private · Key-Restricted',
   },
   {
     id: 'tailscale-gpu',
-    label: 'Tailscale GPU Mesh',
+    label: 'Tailscale GPU',
     role: 'Private Compute Peer',
     kind: 'compute',
     status: 'mesh',
     position: [0, 0.15, -1.65],
     description: 'Encrypted mesh peer linking the VPS to workstation GPU compute on demand.',
+    exposure: 'Private · Tailscale Mesh',
   },
 ];
 

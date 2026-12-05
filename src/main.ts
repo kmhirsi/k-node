@@ -7,9 +7,8 @@ import {
   TOPOLOGY_NODES,
   type CvData,
   type ProjectCardData,
-  type TopologyEdge,
-  type TopologyNode,
 } from './data/site';
+import { mountTopology } from './features/topology/mountTopology';
 
 function escapeHtml(value: string): string {
   return value
@@ -17,52 +16,6 @@ function escapeHtml(value: string): string {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
-}
-
-function renderTopologyPreview(
-  nodes: readonly TopologyNode[],
-  edges: readonly TopologyEdge[],
-): string {
-  const nodeItems = nodes
-    .map(
-      (node) => `
-        <li class="rounded-xl border border-slate-800/80 bg-slate-950/60 p-3.5">
-          <div class="flex items-center justify-between gap-2">
-            <span class="font-medium text-slate-100">${escapeHtml(node.label)}</span>
-            <span class="rounded-full border border-sky-400/25 bg-sky-400/10 px-2 py-0.5 font-mono text-[11px] text-sky-300">
-              ${escapeHtml(node.status)}
-            </span>
-          </div>
-          <p class="mt-1 font-mono text-xs text-slate-400">${escapeHtml(node.role)}</p>
-          <p class="mt-2 text-xs leading-relaxed text-slate-400">${escapeHtml(node.description)}</p>
-        </li>
-      `,
-    )
-    .join('');
-
-  return `
-    <div class="obsidian-surface rounded-2xl p-5 sm:p-6" data-stage="topology">
-      <div class="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800/80 pb-4">
-        <div>
-          <p class="font-mono text-xs tracking-wider text-sky-300 uppercase">Node Topology</p>
-          <p class="mt-1 text-sm text-slate-300">
-            Self-hosted services running on ${escapeHtml(SITE_PROFILE.domain)}
-          </p>
-        </div>
-        <div class="flex items-center gap-2 font-mono text-xs text-slate-400">
-          <span class="rounded-full border border-slate-800 bg-slate-950/70 px-3 py-1">
-            ${String(nodes.length)} nodes
-          </span>
-          <span class="rounded-full border border-slate-800 bg-slate-950/70 px-3 py-1">
-            ${String(edges.length)} links
-          </span>
-        </div>
-      </div>
-      <ul class="mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        ${nodeItems}
-      </ul>
-    </div>
-  `;
 }
 
 function renderProjectDeck(cards: readonly ProjectCardData[]): string {
@@ -311,7 +264,7 @@ function renderShell(): string {
             </a>
           </div>
 
-          ${renderTopologyPreview(TOPOLOGY_NODES, TOPOLOGY_EDGES)}
+          <div data-stage="topology"></div>
         </section>
 
         <section id="projects" aria-labelledby="projects-heading" class="scroll-mt-28">
@@ -343,6 +296,11 @@ function renderShell(): string {
 
 export function mountApp(container: HTMLElement): () => void {
   container.innerHTML = renderShell();
+
+  const topologyStage = container.querySelector<HTMLElement>('[data-stage="topology"]');
+  const cleanupTopology = topologyStage
+    ? mountTopology(topologyStage, TOPOLOGY_NODES, TOPOLOGY_EDGES)
+    : null;
 
   const navLinks = Array.from(container.querySelectorAll<HTMLAnchorElement>('[data-nav-target]'));
   const sections = SITE_PROFILE.sections
@@ -424,6 +382,7 @@ export function mountApp(container: HTMLElement): () => void {
       return;
     }
     cleanedUp = true;
+    cleanupTopology?.();
     observer?.disconnect();
     window.removeEventListener('scroll', onScroll);
     for (const link of navLinks) {
