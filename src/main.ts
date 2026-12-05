@@ -147,7 +147,7 @@ export function mountApp(container: HTMLElement): () => void {
     </div>
 
     <main class="w-full sm:max-w-[min(94vw,2200px)] mx-auto px-4 sm:px-8 lg:px-12 2xl:px-16 divide-y divide-[#232c30] overflow-x-clip">
-      <section id="corner" class="relative z-10 py-10 sm:py-20 xl:py-24">
+      <section id="corner" class="relative z-10 scroll-mt-14 py-10 sm:py-20 xl:py-24">
         <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 sm:gap-10 xl:gap-14 items-center">
           <div class="lg:col-span-5 2xl:col-span-4 space-y-5 sm:space-y-6">
             <div class="font-mono text-xs text-[#85939a] uppercase tracking-[0.16em]">
@@ -187,9 +187,9 @@ export function mountApp(container: HTMLElement): () => void {
         </div>
       </section>
 
-      <section id="projects" class="reveal py-16 sm:py-24 xl:py-28 space-y-8" data-booster-root></section>
+      <section id="projects" class="reveal scroll-mt-14 py-16 sm:py-24 xl:py-28 space-y-8" data-booster-root></section>
 
-      <section id="cv" class="relative z-10 reveal py-16 sm:py-24 xl:py-28 space-y-10" data-cv-root></section>
+      <section id="cv" class="relative z-10 reveal scroll-mt-14 py-16 sm:py-24 xl:py-28 space-y-10" data-cv-root></section>
     </main>
   `;
 
