@@ -1,5 +1,5 @@
 export type ServiceIconId =
-  'knode' | 'ptcg' | 'vaultwarden' | 'beszel' | 'wireguard' | 'rustdesk' | 'tailscale';
+  'knode' | 'ptcg' | 'vaultwarden' | 'beszel' | 'wireguard' | 'rustdesk' | 'tailscale' | 'budget';
 
 export type OrgLogoId = 'epfl' | 'logitech' | 'polyjapan';
 
@@ -11,6 +11,7 @@ export const SERVICE_LOGO_PATHS: Record<ServiceIconId, string> = {
   wireguard: '/logos/wireguard.svg',
   rustdesk: '/logos/rustdesk.svg',
   tailscale: '/logos/tailscale.svg',
+  budget: '/logos/life-budget.svg',
 };
 
 const SKILL_LOGO_PATHS: Record<string, string> = {

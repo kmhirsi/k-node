@@ -221,10 +221,27 @@ export const TOPOLOGY_NODES: readonly TopologyNode[] = [
       'Encrypted WireGuard mesh linking k-node privately to my personal GPU machine without exposing home router ports.',
     statusNote: 'Private Mesh',
   },
+  {
+    id: 'budget',
+    icon: 'budget',
+    label: 'Life Budget',
+    x: -136,
+    y: 48,
+    z: 92,
+    radius: 18,
+    badge: 'PUBLIC APP',
+    title: 'budget.k-node.ch — Life Budget',
+    description:
+      'Swiss 25/15/50/10 personal finance, Coast FI projection, and payday checklist PWA with optional Google Sheets sync.',
+    publicUrl: 'https://budget.k-node.ch',
+    publicLabel: 'budget.k-node.ch ↗',
+    statusNote: 'Public PWA · Android APK',
+  },
 ];
 
 export const TOPOLOGY_EDGES: readonly TopologyEdge[] = [
   ['core', 'ptcg'],
+  ['core', 'budget'],
   ['core', 'vault'],
   ['core', 'stats'],
   ['core', 'vpn'],
