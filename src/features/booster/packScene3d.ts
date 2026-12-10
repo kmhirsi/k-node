@@ -22,6 +22,7 @@ import {
   PointsMaterial,
   Raycaster,
   Scene,
+  ShaderMaterial,
   Shape,
   ShapeGeometry,
   SRGBColorSpace,
@@ -29,7 +30,7 @@ import {
   Vector3,
   WebGLRenderer,
 } from 'three';
-import type { ProjectCardData } from '../../data/site';
+import type { CardRarity, ProjectCardData } from '../../data/site';
 import type { DeckViewMode } from './boosterState';
 import { DEMO_H, DEMO_W, type DemoSurface } from '../demos/surface';
 import {
@@ -43,7 +44,14 @@ import {
   createCardTextures,
   createSharedCardBack,
 } from './cardTextures';
-import { CARD_H, CARD_W, computeDeckScale, computePackScale, computePose } from './deckLayout';
+import {
+  CARD_H,
+  CARD_W,
+  computeDeckScale,
+  computePackScale,
+  computePose,
+  stackPose,
+} from './deckLayout';
 import {
   type DeformableShell,
   PACK_DIMS,
@@ -57,12 +65,19 @@ interface DeckSyncState {
   readonly active: number;
   readonly layout: DeckViewMode;
   readonly flipped: ReadonlySet<number>;
+  readonly dismissed?: ReadonlySet<number>;
   readonly direction?: 'next' | 'prev' | null;
+  readonly dismissDir?: 1 | -1;
 }
 
 export interface PackScene3dHandle {
   triggerRip(): void;
   reset(): void;
+  setCards(
+    cards: readonly ProjectCardData[],
+    surfaces: readonly (DemoSurface | null)[],
+    options?: { readonly startOpened?: boolean; readonly activeIndex?: number },
+  ): void;
   syncDeck(state: DeckSyncState): void;
   dispose(): void;
 }
@@ -71,6 +86,8 @@ interface PackScene3dOptions {
   readonly cards: readonly ProjectCardData[];
   /** One canvas-backed demo per card; rendered as a texture on that card's art window. */
   readonly surfaces: readonly (DemoSurface | null)[];
+  /** Total cards in the full collector set (for authentic #01/16 card numbering). */
+  readonly collectionTotal?: number;
   readonly onTearProgress?: (progress: number) => void;
   /** Fired once the cards have been presented and the deck is interactive. */
   readonly onOpened: () => void;
@@ -94,10 +111,13 @@ interface TearSpark {
 type CardSurfaceMat = MeshPhysicalMaterial | MeshStandardMaterial;
 
 interface CardRig {
+  readonly rarity: CardRarity;
   readonly group: Group;
   readonly chassisMesh: Mesh;
   readonly frontFaceMesh: Mesh;
   readonly backFaceMesh: Mesh;
+  readonly holoMesh: Mesh | null;
+  readonly holoMat: ShaderMaterial | null;
   readonly surface: DemoSurface | null;
   readonly artTexture: CanvasTexture | null;
   readonly artMat: CardSurfaceMat | null;
@@ -112,6 +132,9 @@ interface CardRig {
   rotY: number;
   rotZ: number;
   bright: number;
+  scale: number;
+  dismissed: boolean;
+  dismissAge: number;
   throwUntil: number;
   throwDir: 1 | -1;
   hoveredMove: number;
@@ -175,19 +198,136 @@ function createShadowTexture(): CanvasTexture {
   return tex;
 }
 
-const CARD_NORMAL_SCALE = new Vector2(0.45, 0.45);
+const NORMAL_SCALE_BY_RARITY: Record<CardRarity, Vector2> = {
+  common: new Vector2(0.18, 0.18),
+  rare: new Vector2(0.24, 0.24),
+  'ultra-rare': new Vector2(0.28, 0.28),
+};
 
-function makeFaceMaterial(map: CanvasTexture, pbr: CardPbrMaps, mobile: boolean): CardSurfaceMat {
+const HOLO_VERT = /* glsl */ `
+  varying vec2 vUv;
+  void main() {
+    vUv = uv;
+    gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+  }
+`;
+
+const HOLO_FRAG = /* glsl */ `
+  precision mediump float;
+  varying vec2 vUv;
+  uniform vec2 uTilt;
+  uniform float uTime;
+  uniform float uShade;
+  uniform float uIsUltra;
+
+  float hash21(vec2 p) {
+    p = fract(p * vec2(123.34, 456.21));
+    p += dot(p, p + 45.32);
+    return fract(p.x * p.y);
+  }
+
+  vec3 prismPalette(float t) {
+    return 0.56 + 0.44 * cos(6.28318 * (t + vec3(0.0, 0.33, 0.67)));
+  }
+
+  void main() {
+    // Cut out the live demo window cleanly (ART_RECT in UV space: x 0.06..0.94, y 0.565..0.878)
+    float inArtX = step(0.061, vUv.x) * step(vUv.x, 0.939);
+    float inArtY = step(0.565, vUv.y) * step(vUv.y, 0.878);
+    if (inArtX * inArtY > 0.5) {
+      discard;
+    }
+
+    // Outer metallic border mask vs lower moves text readability mask
+    float onBorder = 1.0 - (step(0.042, vUv.x) * step(vUv.x, 0.958) * step(0.032, vUv.y) * step(vUv.y, 0.968));
+    float inMovesZone = step(0.06, vUv.x) * step(vUv.x, 0.94) * step(0.11, vUv.y) * step(vUv.y, 0.50);
+    // Attenuate sheen gently over the moves text so typography stays razor-crisp
+    float readabilityMask = mix(1.0, uIsUltra > 0.5 ? 0.38 : 0.34, inMovesZone);
+
+    float tiltMag = clamp(length(uTilt) * 4.5, 0.0, 1.0);
+    float shift = uTilt.x * 1.55 + uTilt.y * 1.25 + sin(uTime * 0.55) * 0.055;
+
+    // Silky diagonal primary light ribbon (zero harsh edges)
+    float diag = vUv.x * 0.72 + vUv.y * 0.52;
+    float d1 = fract(diag - shift + 0.5) - 0.5;
+    float beam1 = exp(-d1 * d1 * 26.0);
+
+    // Fine vertical silk-foil micro-diffraction lines
+    float microLine = 0.88 + 0.12 * sin(vUv.x * 240.0 + shift * 8.0);
+
+    vec3 col;
+    float alpha;
+
+    if (uIsUltra < 0.5) {
+      // RARE: Mild, crisp silver-teal/pastel-prism holo shimmer on tilt
+      vec3 spec = mix(vec3(0.76, 0.95, 0.96), prismPalette(diag * 1.35 + shift * 0.75), 0.42);
+      float intensity = beam1 * microLine * (0.09 + 0.14 * tiltMag);
+      float borderSheen = onBorder * beam1 * 0.12;
+      col = spec;
+      alpha = (intensity * readabilityMask + borderSheen) * uShade;
+    } else {
+      // ULTRA RARE: Refined champagne-gold + silk rainbow prism + pinpoint sparkle glints inside beam
+      float diag2 = vUv.x * 0.45 - vUv.y * 0.62;
+      float d2 = fract(diag2 + shift * 0.8 + 0.5) - 0.5;
+      float beam2 = exp(-d2 * d2 * 38.0);
+
+      vec3 rainbow = prismPalette(diag * 1.65 + shift * 1.1);
+      vec3 goldTint = vec3(1.0, 0.89, 0.56);
+      vec3 spec = mix(goldTint, rainbow, 0.48);
+
+      // Tiny crisp pinpoint micro-glitter that ONLY glints inside the moving light ribbon
+      vec2 cell = floor(vUv * vec2(128.0, 178.0));
+      float h = hash21(cell);
+      float glintPhase = 0.5 + 0.5 * sin(h * 62.8 + uTilt.x * 22.0 + uTilt.y * 18.0 + uTime * 1.6);
+      float sparkle = step(0.972, h) * pow(glintPhase, 5.0) * (beam1 * 0.9 + onBorder * 0.55);
+
+      float sweep = (beam1 * 0.15 + beam2 * 0.08) * microLine * (0.68 + 0.52 * tiltMag);
+      float borderGleam = onBorder * (0.08 + beam1 * 0.22);
+
+      col = spec + vec3(1.0, 0.96, 0.84) * sparkle * 0.85;
+      alpha = (sweep * readabilityMask + borderGleam + sparkle * 0.34 * readabilityMask) * uShade;
+    }
+
+    gl_FragColor = vec4(col * alpha, clamp(alpha, 0.0, 0.45));
+  }
+`;
+
+function createHoloShaderMaterial(rarity: 'rare' | 'ultra-rare'): ShaderMaterial {
+  return new ShaderMaterial({
+    vertexShader: HOLO_VERT,
+    fragmentShader: HOLO_FRAG,
+    uniforms: {
+      uTilt: { value: new Vector2(0, 0) },
+      uTime: { value: 0 },
+      uShade: { value: 1 },
+      uIsUltra: { value: rarity === 'ultra-rare' ? 1 : 0 },
+    },
+    transparent: true,
+    blending: AdditiveBlending,
+    depthWrite: false,
+  });
+}
+
+function makeFaceMaterial(
+  map: CanvasTexture,
+  pbr: CardPbrMaps,
+  rarity: CardRarity,
+  mobile: boolean,
+): CardSurfaceMat {
+  const normalScale = NORMAL_SCALE_BY_RARITY[rarity];
+  const metalness = rarity === 'ultra-rare' ? 0.84 : rarity === 'rare' ? 0.78 : 0.36;
+  const envMapIntensity = rarity === 'ultra-rare' ? 0.72 : rarity === 'rare' ? 0.62 : 0.44;
+
   if (mobile) {
     return new MeshStandardMaterial({
       map,
       roughnessMap: pbr.roughnessMap,
       metalnessMap: pbr.metalnessMap,
       normalMap: pbr.normalMap,
-      normalScale: CARD_NORMAL_SCALE,
+      normalScale,
       roughness: 1.0,
-      metalness: 0.72,
-      envMapIntensity: 0.65,
+      metalness,
+      envMapIntensity,
     });
   }
   return new MeshPhysicalMaterial({
@@ -195,15 +335,15 @@ function makeFaceMaterial(map: CanvasTexture, pbr: CardPbrMaps, mobile: boolean)
     roughnessMap: pbr.roughnessMap,
     metalnessMap: pbr.metalnessMap,
     normalMap: pbr.normalMap,
-    normalScale: CARD_NORMAL_SCALE,
+    normalScale,
     roughness: 1.0,
-    metalness: 0.72,
-    clearcoat: 0.32,
-    clearcoatRoughness: 0.34,
-    iridescence: 0.12,
-    iridescenceIOR: 1.36,
-    iridescenceThicknessRange: [150, 320],
-    envMapIntensity: 0.58,
+    metalness,
+    clearcoat: rarity === 'ultra-rare' ? 0.48 : rarity === 'rare' ? 0.3 : 0.08,
+    clearcoatRoughness: rarity === 'ultra-rare' ? 0.24 : rarity === 'rare' ? 0.32 : 0.56,
+    iridescence: rarity === 'ultra-rare' ? 0.36 : rarity === 'rare' ? 0.2 : 0,
+    iridescenceIOR: rarity === 'ultra-rare' ? 1.44 : 1.38,
+    iridescenceThicknessRange: rarity === 'ultra-rare' ? [180, 440] : [170, 340],
+    envMapIntensity,
   });
 }
 
@@ -238,8 +378,9 @@ export function mountPackScene3d(
     return null;
   }
 
-  const cards = options.cards;
-  const cardCount = cards.length;
+  let cards = options.cards;
+  let cardCount = cards.length;
+  const collectionTotal = options.collectionTotal ?? Math.max(1, cardCount);
 
   renderer.setPixelRatio(Math.min(dpr, isMobile ? 1.25 : 2));
   renderer.setClearColor(0x000000, 0);
@@ -394,8 +535,12 @@ export function mountPackScene3d(
   bodyGroup.add(tearGuideMesh);
 
   // --- Real 3D beveled rounded-corner card meshes: same objects sit in pouch, rise out, and become the deck ---
-  const cardPbr = createCardPbrMaps(isMobile, true);
-  const cardBackPbr = createCardPbrMaps(isMobile, false);
+  const cardPbrByRarity: Record<CardRarity, CardPbrMaps> = {
+    common: createCardPbrMaps(isMobile, true, 'common'),
+    rare: createCardPbrMaps(isMobile, true, 'rare'),
+    'ultra-rare': createCardPbrMaps(isMobile, true, 'ultra-rare'),
+  };
+  const cardBackPbr = createCardPbrMaps(isMobile, false, 'rare');
   const sharedCardBack = createSharedCardBack(isMobile);
   const cardChassisGeo = new ExtrudeGeometry(
     createRoundedRectShape(CARD_W - CARD_BEVEL * 2, CARD_H - CARD_BEVEL * 2, CARD_RADIUS),
@@ -414,112 +559,178 @@ export function mountPackScene3d(
     CARD_H - CARD_BEVEL * 1.4,
     CARD_RADIUS * 0.94,
   );
-  const cardEdgeMat: CardSurfaceMat = isMobile
-    ? new MeshStandardMaterial({
-        color: new Color('#bcc7d1'),
-        metalness: 0.86,
-        roughness: 0.3,
-        envMapIntensity: 0.92,
-      })
-    : new MeshPhysicalMaterial({
-        color: new Color('#bcc7d1'),
-        metalness: 0.86,
-        roughness: 0.3,
-        clearcoat: 0.26,
-        clearcoatRoughness: 0.32,
-        envMapIntensity: 0.92,
-      });
+  const makeEdgeMat = (
+    colorHex: string,
+    metalness: number,
+    roughness: number,
+    coat: number,
+  ): CardSurfaceMat =>
+    isMobile
+      ? new MeshStandardMaterial({
+          color: new Color(colorHex),
+          metalness,
+          roughness,
+          envMapIntensity: 0.9,
+        })
+      : new MeshPhysicalMaterial({
+          color: new Color(colorHex),
+          metalness,
+          roughness,
+          clearcoat: coat,
+          clearcoatRoughness: 0.28,
+          envMapIntensity: 0.96,
+        });
+  const cardEdgeMatByRarity: Record<CardRarity, CardSurfaceMat> = {
+    common: makeEdgeMat('#8895a0', 0.42, 0.5, 0.1),
+    rare: makeEdgeMat('#cfd8e0', 0.9, 0.25, 0.35),
+    'ultra-rare': makeEdgeMat('#eac565', 0.96, 0.18, 0.68),
+  };
 
-  const rigs: CardRig[] = cards.map((card, i) => {
-    const cardTextures = createCardTextures(card, i, cardCount, {
-      sharedBack: sharedCardBack.texture,
-      compact: isMobile,
-    });
-    const front = makeFaceMaterial(cardTextures.front, cardPbr, isMobile);
-    const back = makeFaceMaterial(cardTextures.back, cardBackPbr, isMobile);
+  let rigs: CardRig[] = [];
 
-    const group = new Group();
-    const chassisMesh = new Mesh(cardChassisGeo, cardEdgeMat);
-    const frontFaceMesh = new Mesh(cardFaceGeo, front);
-    frontFaceMesh.position.z = CARD_HALF_Z + 0.0006;
-    const backFaceMesh = new Mesh(cardFaceGeo, back);
-    backFaceMesh.position.z = -(CARD_HALF_Z + 0.0006);
-    backFaceMesh.rotation.y = Math.PI;
-    group.add(chassisMesh, frontFaceMesh, backFaceMesh);
-    cardsGroup.add(group);
-
-    // Live demo rendered as a PBR surface under the same soft clearcoat finish as the card face
-    const surface = options.surfaces[i] ?? null;
-    let artTexture: CanvasTexture | null = null;
-    let artMat: CardSurfaceMat | null = null;
-    let artMesh: Mesh | null = null;
-    if (surface) {
-      artTexture = new CanvasTexture(surface.canvas);
-      artTexture.colorSpace = SRGBColorSpace;
-      artTexture.anisotropy = isMobile ? 4 : 8;
-      artTexture.minFilter = LinearFilter;
-      artMat = isMobile
-        ? new MeshStandardMaterial({
-            map: artTexture,
-            emissive: new Color('#ffffff'),
-            emissiveMap: artTexture,
-            emissiveIntensity: 0.44,
-            roughness: 0.42,
-            metalness: 0.06,
-            envMapIntensity: 0.55,
-          })
-        : new MeshPhysicalMaterial({
-            map: artTexture,
-            emissive: new Color('#ffffff'),
-            emissiveMap: artTexture,
-            emissiveIntensity: 0.42,
-            roughness: 0.42,
-            metalness: 0.06,
-            clearcoat: 0.32,
-            clearcoatRoughness: 0.34,
-            iridescence: 0.1,
-            iridescenceIOR: 1.36,
-            iridescenceThicknessRange: [150, 320],
-            envMapIntensity: 0.55,
-          });
-      const faceW = CARD_W - CARD_BEVEL * 1.4;
-      const faceH = CARD_H - CARD_BEVEL * 1.4;
-      const artW = (ART_RECT.w / CARD_TEX_W) * faceW;
-      const artH = (ART_RECT.h / CARD_TEX_H) * faceH;
-      artMesh = new Mesh(new PlaneGeometry(artW, artH), artMat);
-      artMesh.position.set(
-        ((ART_RECT.x + ART_RECT.w / 2) / CARD_TEX_W - 0.5) * faceW,
-        (0.5 - (ART_RECT.y + ART_RECT.h / 2) / CARD_TEX_H) * faceH,
-        CARD_HALF_Z + 0.0022,
-      );
-      group.add(artMesh);
+  function disposeRigs(): void {
+    for (const rig of rigs) {
+      cardsGroup.remove(rig.group);
+      rig.frontMat.dispose();
+      rig.backMat.dispose();
+      rig.textures.dispose();
+      rig.holoMat?.dispose();
+      rig.artMesh?.geometry.dispose();
+      rig.artMat?.dispose();
+      rig.artTexture?.dispose();
     }
-    return {
-      group,
-      chassisMesh,
-      frontFaceMesh,
-      backFaceMesh,
-      surface,
-      artTexture,
-      artMat,
-      artMesh,
-      frontMat: front,
-      backMat: back,
-      textures: cardTextures,
-      x: 0,
-      y: 0,
-      z: 0,
-      rotX: 0,
-      rotY: 0,
-      rotZ: 0,
-      bright: 1,
-      throwUntil: 0,
-      throwDir: -1,
-      hoveredMove: -1,
-      activeMove: -1,
-      activeMoveUntil: 0,
-    };
-  });
+    rigs = [];
+  }
+
+  function buildRigs(
+    nextCards: readonly ProjectCardData[],
+    nextSurfaces: readonly (DemoSurface | null)[],
+    initGpu = false,
+  ): void {
+    disposeRigs();
+    cards = nextCards;
+    cardCount = cards.length;
+    const faceW = CARD_W - CARD_BEVEL * 1.4;
+    const faceH = CARD_H - CARD_BEVEL * 1.4;
+    const artW = (ART_RECT.w / CARD_TEX_W) * faceW;
+    const artH = (ART_RECT.h / CARD_TEX_H) * faceH;
+
+    rigs = cards.map((card, i) => {
+      const rarity = card.rarity;
+      const cardTextures = createCardTextures(card, i, collectionTotal, {
+        sharedBack: sharedCardBack.texture,
+        compact: isMobile,
+      });
+      const front = makeFaceMaterial(cardTextures.front, cardPbrByRarity[rarity], rarity, isMobile);
+      const back = makeFaceMaterial(cardTextures.back, cardBackPbr, 'rare', isMobile);
+
+      const group = new Group();
+      const chassisMesh = new Mesh(cardChassisGeo, cardEdgeMatByRarity[rarity]);
+      const frontFaceMesh = new Mesh(cardFaceGeo, front);
+      frontFaceMesh.position.z = CARD_HALF_Z + 0.0006;
+      const backFaceMesh = new Mesh(cardFaceGeo, back);
+      backFaceMesh.position.z = -(CARD_HALF_Z + 0.0006);
+      backFaceMesh.rotation.y = Math.PI;
+      group.add(chassisMesh, frontFaceMesh, backFaceMesh);
+
+      // Smooth GLSL view/tilt-reactive holographic foil shader on Rare & Ultra Rare cards
+      let holoMat: ShaderMaterial | null = null;
+      let holoMesh: Mesh | null = null;
+      if (rarity !== 'common') {
+        holoMat = createHoloShaderMaterial(rarity);
+        holoMesh = new Mesh(cardFaceGeo, holoMat);
+        holoMesh.position.z = CARD_HALF_Z + 0.0014;
+        group.add(holoMesh);
+      }
+
+      cardsGroup.add(group);
+
+      const surface = nextSurfaces[i] ?? null;
+      let artTexture: CanvasTexture | null = null;
+      let artMat: CardSurfaceMat | null = null;
+      let artMesh: Mesh | null = null;
+      if (surface) {
+        artTexture = new CanvasTexture(surface.canvas);
+        artTexture.colorSpace = SRGBColorSpace;
+        artTexture.anisotropy = isMobile ? 4 : 8;
+        artTexture.minFilter = LinearFilter;
+        artMat = isMobile
+          ? new MeshStandardMaterial({
+              map: artTexture,
+              emissive: new Color('#ffffff'),
+              emissiveMap: artTexture,
+              emissiveIntensity: 0.44,
+              roughness: 0.42,
+              metalness: 0.06,
+              envMapIntensity: 0.55,
+            })
+          : new MeshPhysicalMaterial({
+              map: artTexture,
+              emissive: new Color('#ffffff'),
+              emissiveMap: artTexture,
+              emissiveIntensity: rarity === 'ultra-rare' ? 0.48 : 0.42,
+              roughness: rarity === 'ultra-rare' ? 0.32 : 0.42,
+              metalness: 0.06,
+              clearcoat: rarity === 'ultra-rare' ? 0.56 : rarity === 'rare' ? 0.34 : 0.14,
+              clearcoatRoughness: rarity === 'ultra-rare' ? 0.22 : 0.34,
+              iridescence: rarity === 'ultra-rare' ? 0.24 : rarity === 'rare' ? 0.1 : 0,
+              iridescenceIOR: 1.38,
+              iridescenceThicknessRange: [150, 360],
+              envMapIntensity: 0.55,
+            });
+        artMesh = new Mesh(new PlaneGeometry(artW, artH), artMat);
+        artMesh.position.set(
+          ((ART_RECT.x + ART_RECT.w / 2) / CARD_TEX_W - 0.5) * faceW,
+          (0.5 - (ART_RECT.y + ART_RECT.h / 2) / CARD_TEX_H) * faceH,
+          CARD_HALF_Z + 0.0022,
+        );
+        group.add(artMesh);
+      }
+
+      if (initGpu) {
+        surface?.update(0);
+        renderer.initTexture(cardTextures.front);
+        if (artTexture) {
+          artTexture.needsUpdate = true;
+          renderer.initTexture(artTexture);
+        }
+      }
+
+      return {
+        rarity,
+        group,
+        chassisMesh,
+        frontFaceMesh,
+        backFaceMesh,
+        holoMesh,
+        holoMat,
+        surface,
+        artTexture,
+        artMat,
+        artMesh,
+        frontMat: front,
+        backMat: back,
+        textures: cardTextures,
+        x: 0,
+        y: 0,
+        z: 0,
+        rotX: 0,
+        rotY: 0,
+        rotZ: 0,
+        bright: 1,
+        scale: 1,
+        dismissed: false,
+        dismissAge: 0,
+        throwUntil: 0,
+        throwDir: -1,
+        hoveredMove: -1,
+        activeMove: -1,
+        activeMoveUntil: 0,
+      };
+    });
+  }
+
+  buildRigs(cards, options.surfaces, false);
 
   /** Pose of card i while still inside the pouch (index 0 is on top / nearest the camera). */
   function pouchPose(i: number): { x: number; y: number; z: number; rotZ: number } {
@@ -545,6 +756,9 @@ export function mountPackScene3d(
       rig.rotY = 0;
       rig.rotZ = p.rotZ;
       rig.bright = 1;
+      rig.scale = 1;
+      rig.dismissed = false;
+      rig.dismissAge = 0;
       rig.throwUntil = 0;
       rig.group.visible = true;
       applyRig(rig);
@@ -561,12 +775,27 @@ export function mountPackScene3d(
       Math.abs(Math.sin(rig.rotX)) * (CARD_H * 0.54);
     rig.group.position.set(rig.x, rig.y, rig.z + rotClearance);
     rig.group.rotation.set(rig.rotX, rig.rotY, rig.rotZ);
+    rig.group.scale.setScalar(rig.scale);
     const shade = rig.bright;
     rig.frontMat.color.setScalar(shade);
     rig.backMat.color.setScalar(shade);
     if (rig.artMat) {
       rig.artMat.color.setScalar(shade);
-      rig.artMat.emissiveIntensity = 0.42 * shade;
+      rig.artMat.emissiveIntensity = (rig.rarity === 'ultra-rare' ? 0.46 : 0.42) * shade;
+    }
+    if (rig.holoMat) {
+      const tiltUniform = rig.holoMat.uniforms['uTilt'];
+      if (tiltUniform && tiltUniform.value instanceof Vector2) {
+        tiltUniform.value.set(rig.rotY, -rig.rotX);
+      }
+      const timeUniform = rig.holoMat.uniforms['uTime'];
+      if (timeUniform) {
+        timeUniform.value = clockTime;
+      }
+      const shadeUniform = rig.holoMat.uniforms['uShade'];
+      if (shadeUniform) {
+        shadeUniform.value = shade;
+      }
     }
   }
 
@@ -645,6 +874,7 @@ export function mountPackScene3d(
   let deckActive = 0;
   let deckLayout: DeckViewMode = 'stack';
   let deckFlipped: ReadonlySet<number> = new Set();
+  let deckDismissed: ReadonlySet<number> = new Set();
 
   interface PresentStart {
     x: number;
@@ -689,7 +919,28 @@ export function mountPackScene3d(
   let moveHoverCard = -1;
   let pressMove: { index: number; moveIndex: number } | null = null;
 
+  function emitUltraSparks(): void {
+    sparkMat.color.set('#fde047');
+    for (let i = 0; i < 24; i += 1) {
+      if (sparks.length >= maxSparks) {
+        sparks.shift();
+      }
+      const a = (i / 24) * Math.PI * 2 + Math.random() * 0.2;
+      const speed = 1.4 + Math.random() * 1.8;
+      sparks.push({
+        x: Math.cos(a) * 0.85,
+        y: Math.sin(a) * 1.15,
+        z: 0.65 + Math.random() * 0.25,
+        vx: Math.cos(a) * speed,
+        vy: Math.sin(a) * speed + 1.2,
+        vz: 0.4 + Math.random() * 0.8,
+        life: 0.55 + Math.random() * 0.45,
+      });
+    }
+  }
+
   function emitTearSparks(progress: number, count: number, dir: 1 | -1): void {
+    sparkMat.color.set('#5eead4');
     const tearX =
       dir === 1 ? (progress - 0.5) * PACK_DIMS.width : (0.5 - progress) * PACK_DIMS.width;
     for (let i = 0; i < count; i += 1) {
@@ -779,6 +1030,7 @@ export function mountPackScene3d(
     deckActive = 0;
     deckLayout = 'stack';
     deckFlipped = new Set();
+    deckDismissed = new Set();
     deckScale = 1;
 
     packRoot.position.set(0, 0, 0);
@@ -812,6 +1064,58 @@ export function mountPackScene3d(
     moveHoverCard = -1;
     pressMove = null;
     updateTearMeshes(0);
+  }
+
+  function setCards(
+    nextCards: readonly ProjectCardData[],
+    nextSurfaces: readonly (DemoSurface | null)[],
+    opts?: { readonly startOpened?: boolean; readonly activeIndex?: number },
+  ): void {
+    buildRigs(nextCards, nextSurfaces, true);
+    hoverIndex = -1;
+    artHoverIndex = -1;
+    moveHoverCard = -1;
+    pressArt = null;
+    pressMove = null;
+    demoDirty = true;
+
+    if (opts?.startOpened) {
+      phase = 'deck';
+      openedNotified = true;
+      deckActive = Math.max(0, Math.min(cardCount - 1, opts.activeIndex ?? 0));
+      deckLayout = 'stack';
+      deckFlipped = new Set();
+      deckDismissed = new Set();
+      bodyGroup.visible = false;
+      tearGroup.visible = false;
+      guideMat.opacity = 0;
+      shadowMat.opacity = 0;
+      interiorGlow.intensity = 0;
+      packRoot.position.set(0, 0, 0);
+      packRoot.rotation.set(0, 0, 0);
+      packRoot.scale.setScalar(1);
+      deckScale = targetDeckScale();
+      cardsGroup.scale.setScalar(deckScale);
+      cardsGroup.position.set(0, 0.1, 0);
+      cardsGroup.visible = true;
+      rigs.forEach((rig, i) => {
+        const pose = computePose('stack', i, deckActive, cardCount, stageAspect);
+        rig.x = pose.x;
+        rig.y = pose.y;
+        rig.z = pose.z;
+        rig.rotX = 0;
+        rig.rotY = 0;
+        rig.rotZ = pose.rotZ;
+        rig.bright = pose.brightness;
+        rig.group.visible = pose.visible;
+        applyRig(rig);
+      });
+      if (rigs[deckActive]?.rarity === 'ultra-rare') {
+        emitUltraSparks();
+      }
+    } else {
+      reset();
+    }
   }
 
   function resize(): void {
@@ -858,10 +1162,13 @@ export function mountPackScene3d(
   };
 
   function isCardInteractive(index: number): boolean {
+    if (deckDismissed.has(index)) {
+      return false;
+    }
     if (deckLayout === 'spread') {
       return true;
     }
-    return (index - deckActive + cardCount) % cardCount === 0;
+    return index === deckActive;
   }
 
   function hitCard(): {
@@ -875,7 +1182,7 @@ export function mountPackScene3d(
     raycaster.setFromCamera(pointerNdc, camera);
     const targets: Mesh[] = [];
     for (const r of rigs) {
-      if (!r.group.visible) {
+      if (!r.group.visible || r.dismissed) {
         continue;
       }
       targets.push(r.frontFaceMesh, r.backFaceMesh, r.chassisMesh);
@@ -1260,9 +1567,11 @@ export function mountPackScene3d(
   renderer.initTexture(textures.roughnessMap);
   renderer.initTexture(textures.metalnessMap);
   renderer.initTexture(textures.normalMap);
-  renderer.initTexture(cardPbr.roughnessMap);
-  renderer.initTexture(cardPbr.metalnessMap);
-  renderer.initTexture(cardPbr.normalMap);
+  for (const pbr of Object.values(cardPbrByRarity)) {
+    renderer.initTexture(pbr.roughnessMap);
+    renderer.initTexture(pbr.metalnessMap);
+    renderer.initTexture(pbr.normalMap);
+  }
   renderer.initTexture(cardBackPbr.roughnessMap);
   renderer.initTexture(cardBackPbr.metalnessMap);
   renderer.initTexture(cardBackPbr.normalMap);
@@ -1277,10 +1586,53 @@ export function mountPackScene3d(
 
   function syncDeck(state: DeckSyncState): void {
     const previousActive = deckActive;
+    const previousDismissed = deckDismissed;
+    const nextDismissed = state.dismissed ?? new Set<number>();
     deckActive = state.active;
     deckLayout = state.layout;
     deckFlipped = state.flipped;
-    if (previousActive !== state.active && state.layout === 'stack') {
+    deckDismissed = nextDismissed;
+
+    let newlyDismissed = false;
+    rigs.forEach((rig, i) => {
+      const shouldBeDismissed = nextDismissed.has(i);
+      if (shouldBeDismissed && !previousDismissed.has(i)) {
+        rig.dismissed = true;
+        rig.dismissAge = 0;
+        rig.throwDir = state.dismissDir ?? -1;
+        newlyDismissed = true;
+        if (hoverIndex === i) {
+          hoverIndex = -1;
+          hoverPoint = null;
+        }
+        if (artHoverIndex === i) {
+          leaveArt();
+        }
+        if (moveHoverCard === i) {
+          clearMoveHover();
+        }
+      } else if (!shouldBeDismissed && rig.dismissed) {
+        rig.dismissed = false;
+        rig.dismissAge = 0;
+        rig.scale = 1;
+        rig.group.visible = true;
+      }
+    });
+
+    const allDismissed = nextDismissed.size >= cardCount;
+    if (newlyDismissed) {
+      if (!allDismissed && rigs[state.active]?.rarity === 'ultra-rare') {
+        emitUltraSparks();
+      } else if (allDismissed) {
+        emitUltraSparks();
+      }
+      return;
+    }
+
+    if (previousActive !== state.active && state.layout === 'stack' && !allDismissed) {
+      if (rigs[state.active]?.rarity === 'ultra-rare') {
+        emitUltraSparks();
+      }
       if (state.direction === 'next') {
         const old = rigs[previousActive];
         if (old) {
@@ -1304,8 +1656,45 @@ export function mountPackScene3d(
 
     const dragWorld = cardDragActive ? cardDragDx / (pxPerWorld() * deckScale) : 0;
 
+    // Build remaining stack order for non-dismissed cards so dismissed cards never reappear behind
+    const remainingDepth = new Map<number, number>();
+    if (deckLayout === 'stack') {
+      let depth = 0;
+      for (let step = 0; step < cardCount; step += 1) {
+        const idx = (deckActive + step) % cardCount;
+        if (!deckDismissed.has(idx)) {
+          remainingDepth.set(idx, depth);
+          depth += 1;
+        }
+      }
+    }
+
     rigs.forEach((rig, i) => {
-      const pose = computePose(deckLayout, i, deckActive, cardCount, stageAspect);
+      if (rig.dismissed) {
+        rig.dismissAge += dt;
+        const duration = 0.36;
+        if (rig.dismissAge >= duration) {
+          rig.group.visible = false;
+          return;
+        }
+        const p = rig.dismissAge / duration;
+        const ease = easeOutCubic(p);
+        rig.x += (rig.throwDir * 5.2 - rig.x) * Math.min(1, dt * 14);
+        rig.y += (0.45 - rig.y) * Math.min(1, dt * 10);
+        rig.z += (0.65 - rig.z) * Math.min(1, dt * 10);
+        rig.rotZ += (-rig.throwDir * 0.42 - rig.rotZ) * Math.min(1, dt * 12);
+        rig.rotY += (rig.throwDir * 0.35 - rig.rotY) * Math.min(1, dt * 10);
+        rig.bright = Math.max(0, 1 - p * 1.15);
+        rig.scale = Math.max(0.28, 1 - ease * 0.68);
+        rig.group.visible = true;
+        applyRig(rig);
+        return;
+      }
+
+      const pose =
+        deckLayout === 'stack'
+          ? stackPose(remainingDepth.get(i) ?? 0)
+          : computePose(deckLayout, i, deckActive, cardCount, stageAspect);
       const isTop = deckLayout === 'stack' && i === deckActive;
       let tx = pose.x;
       let ty = pose.y;
@@ -1341,14 +1730,19 @@ export function mountPackScene3d(
       rig.rotY += (tryy - rig.rotY) * k;
       rig.rotZ += (trz - rig.rotZ) * k;
       rig.bright += (pose.brightness - rig.bright) * k;
+      rig.scale += (1 - rig.scale) * k;
       rig.group.visible = pose.visible;
       applyRig(rig);
     });
 
-    // Subtle pointer-following glint
+    // Refined pointer-following glint scaled gently by card rarity
     if (hoverPoint && hoverIndex >= 0) {
-      glareLight.position.set(hoverPoint.x, hoverPoint.y, hoverPoint.z + 1.5);
-      glareLight.intensity += (1.35 - glareLight.intensity) * k;
+      const hoveredRarity = rigs[hoverIndex]?.rarity ?? 'common';
+      const targetGlare =
+        hoveredRarity === 'ultra-rare' ? 1.25 : hoveredRarity === 'rare' ? 1.0 : 0.55;
+      glareLight.color.set(hoveredRarity === 'ultra-rare' ? '#fff7d6' : '#ffffff');
+      glareLight.position.set(hoverPoint.x, hoverPoint.y, hoverPoint.z + 1.6);
+      glareLight.intensity += (targetGlare - glareLight.intensity) * k;
     } else {
       glareLight.intensity += (0 - glareLight.intensity) * k;
     }
@@ -1567,6 +1961,7 @@ export function mountPackScene3d(
   return {
     triggerRip,
     reset,
+    setCards,
     syncDeck,
     dispose(): void {
       running = false;
@@ -1591,7 +1986,9 @@ export function mountPackScene3d(
       guideGeo.dispose();
       cardChassisGeo.dispose();
       cardFaceGeo.dispose();
-      cardPbr.dispose();
+      for (const pbr of Object.values(cardPbrByRarity)) {
+        pbr.dispose();
+      }
       cardBackPbr.dispose();
       sharedCardBack.dispose();
       sparkGeo.dispose();
@@ -1601,17 +1998,12 @@ export function mountPackScene3d(
       backMat.dispose();
       innerFoilMat.dispose();
       guideMat.dispose();
-      cardEdgeMat.dispose();
+      for (const edgeMat of Object.values(cardEdgeMatByRarity)) {
+        edgeMat.dispose();
+      }
       sparkMat.dispose();
       shadowMat.dispose();
-      for (const rig of rigs) {
-        rig.frontMat.dispose();
-        rig.backMat.dispose();
-        rig.textures.dispose();
-        rig.artMesh?.geometry.dispose();
-        rig.artMat?.dispose();
-        rig.artTexture?.dispose();
-      }
+      disposeRigs();
 
       shadowTex.dispose();
       textures.dispose();

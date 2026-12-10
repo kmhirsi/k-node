@@ -19,8 +19,14 @@ const SPREAD_GRID_GAP_X = 0.28;
 const SPREAD_GRID_GAP_Y = 0.28;
 const PORTRAIT_SPREAD_ASPECT = 0.95;
 
-function usesGridSpread(count: number, aspect: number): boolean {
-  return count >= 4 && aspect < PORTRAIT_SPREAD_ASPECT;
+function gridColumns(count: number, aspect: number): number | null {
+  if (count >= 4 && aspect < PORTRAIT_SPREAD_ASPECT) {
+    return 2;
+  }
+  if (count > 5) {
+    return count <= 8 ? 4 : Math.min(5, Math.ceil(Math.sqrt(count * aspect)));
+  }
+  return null;
 }
 
 export function stackPose(depth: number): CardPose {
@@ -40,8 +46,8 @@ export function spreadRowWidth(count: number): number {
 }
 
 export function spreadPose(index: number, count: number, aspect = 1.6): CardPose {
-  if (usesGridSpread(count, aspect)) {
-    const cols = 2;
+  const cols = gridColumns(count, aspect);
+  if (cols !== null) {
     const rows = Math.ceil(count / cols);
     const col = index % cols;
     const row = Math.floor(index / cols);
@@ -80,14 +86,14 @@ export function computeDeckScale(
   visibleHeight: number,
 ): number {
   const visibleWidth = visibleHeight * aspect;
-  if (mode === 'spread' && usesGridSpread(count, aspect)) {
-    const cols = 2;
+  const cols = mode === 'spread' ? gridColumns(count, aspect) : null;
+  if (cols !== null) {
     const rows = Math.ceil(count / cols);
     const gridW = cols * CARD_W + (cols - 1) * SPREAD_GRID_GAP_X;
     const gridH = rows * CARD_H + (rows - 1) * SPREAD_GRID_GAP_Y;
     const byHeight = (visibleHeight * 0.88) / gridH;
     const byWidth = (visibleWidth * 0.92) / gridW;
-    return Math.max(0.35, Math.min(byHeight, byWidth));
+    return Math.max(0.28, Math.min(byHeight, byWidth));
   }
   const byHeight = (visibleHeight * 0.75) / CARD_H;
   const rowWidth = mode === 'spread' ? spreadRowWidth(count) : CARD_W + 0.6;

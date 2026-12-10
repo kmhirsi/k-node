@@ -28,4 +28,20 @@ describe('createBoosterController', () => {
     expect(ctrl.getState().viewMode).toBe('stack');
     expect(ctrl.getState().flippedIds.size).toBe(0);
   });
+
+  it('dismisses booster cards one-way without wrapping until the pack is complete', () => {
+    const ctrl = createBoosterController(4);
+    ctrl.open();
+
+    expect(ctrl.dismissActiveCard()).toEqual({ dismissedIndex: 0, complete: false });
+    expect(ctrl.getState().activeIndex).toBe(1);
+    expect(ctrl.getState().dismissedIndices.has(0)).toBe(true);
+    expect(ctrl.getState().isPackComplete).toBe(false);
+
+    expect(ctrl.dismissActiveCard()).toEqual({ dismissedIndex: 1, complete: false });
+    expect(ctrl.dismissActiveCard()).toEqual({ dismissedIndex: 2, complete: false });
+    expect(ctrl.dismissActiveCard()).toEqual({ dismissedIndex: 3, complete: true });
+    expect(ctrl.getState().isPackComplete).toBe(true);
+    expect(ctrl.getState().dismissedIndices.size).toBe(4);
+  });
 });

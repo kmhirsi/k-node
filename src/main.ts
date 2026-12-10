@@ -23,9 +23,24 @@ import {
 } from './data/site';
 import { mountBooster } from './features/booster/mountBooster';
 import { renderCvSection } from './features/cv/renderCvSection';
+import { createOgjTakoSurface, createPtcgLabSurface } from './features/demos/commonFunDemos';
+import {
+  createLstmForecastSurface,
+  createSpriteGenSurface,
+  createUnetSegSurface,
+} from './features/demos/commonMlDemos';
+import {
+  createMicroBenchSurface,
+  createRustCpuSimSurface,
+  createXdpFilterSurface,
+} from './features/demos/commonSystemsDemos';
 import { createDelamainPipelineSurface } from './features/demos/delamainPipeline';
 import { createGptAttentionSurface } from './features/demos/gptAttention';
+import { createKnodeHubSurface } from './features/demos/knodeHubDemo';
 import { createMakeRobotSurface } from './features/demos/makeRobotArena';
+import { createMemvizEbpfSurface } from './features/demos/memvizEbpf';
+import { createMinicpuSurface } from './features/demos/minicpuDemo';
+import { createPipelineCitySurface } from './features/demos/pipelineCity';
 import { createPtcgCvSurface } from './features/demos/ptcgCvScanner';
 import { createDemoRegistry } from './features/demos/registry';
 import { mountTopology } from './features/topology/mountTopology';
@@ -213,10 +228,25 @@ export function mountApp(container: HTMLElement): () => void {
   }
 
   const registry = createDemoRegistry();
+  // Common demos
   registry.register('gpt-attention', createGptAttentionSurface);
+  registry.register('sprite-gen', createSpriteGenSurface);
+  registry.register('unet-seg', createUnetSegSurface);
+  registry.register('lstm-forecast', createLstmForecastSurface);
+  registry.register('rust-cpu-sim', createRustCpuSimSurface);
+  registry.register('micro-bench', createMicroBenchSurface);
+  registry.register('xdp-filter', createXdpFilterSurface);
+  registry.register('ptcg-lab', createPtcgLabSurface);
+  registry.register('ogj-tako', createOgjTakoSurface);
+  // Rare demos
+  registry.register('knode-hub', createKnodeHubSurface);
+  registry.register('minicpu', createMinicpuSurface);
+  registry.register('memviz-ebpf', createMemvizEbpfSurface);
   registry.register('ptcg-cv', createPtcgCvSurface);
-  registry.register('make-robot', createMakeRobotSurface);
+  // Ultra Rare demos
   registry.register('delamain-pipeline', createDelamainPipelineSurface);
+  registry.register('pipeline-city', createPipelineCitySurface);
+  registry.register('make-robot', createMakeRobotSurface);
 
   const boosterRoot = container.querySelector<HTMLElement>('[data-booster-root]');
   if (boosterRoot) {

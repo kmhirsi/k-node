@@ -1,9 +1,25 @@
 import { describe, expect, it } from 'vitest';
+import { createOgjTakoSurface, createPtcgLabSurface } from './commonFunDemos';
+import {
+  createLstmForecastSurface,
+  createSpriteGenSurface,
+  createUnetSegSurface,
+} from './commonMlDemos';
+import {
+  createMicroBenchSurface,
+  createRustCpuSimSurface,
+  createXdpFilterSurface,
+} from './commonSystemsDemos';
 import { createDelamainPipelineSurface } from './delamainPipeline';
 import { computeAttentionArcs, createGptAttentionSurface } from './gptAttention';
+import { createKnodeHubSurface } from './knodeHubDemo';
 import { createMakeRobotSurface, stepRobotArena } from './makeRobotArena';
+import { createMemvizEbpfSurface } from './memvizEbpf';
+import { createMinicpuSurface } from './minicpuDemo';
+import { createPipelineCitySurface } from './pipelineCity';
 import { computeCardTracking, createPtcgCvSurface } from './ptcgCvScanner';
 import { createDemoRegistry } from './registry';
+import type { DemoFactory } from './surface';
 
 describe('interactive demos and registry', () => {
   it('computes causal attention arcs strictly up to the active token', () => {
@@ -12,43 +28,38 @@ describe('interactive demos and registry', () => {
     expect(arcs.every((a) => a.toIndex <= 3)).toBe(true);
   });
 
-  it('creates canvas surfaces that accept pointer input and move triggers without throwing', () => {
-    const attention = createGptAttentionSurface();
-    attention.pointer(120, 290, 'move');
-    attention.triggerMove?.(0);
-    attention.update(180);
-    attention.triggerMove?.(1);
-    attention.update(950);
-    attention.pointer(0, 0, 'leave');
-    attention.dispose();
+  it('creates all 16 canvas surfaces and handles pointer + move triggers without throwing', () => {
+    const factories: readonly DemoFactory[] = [
+      createGptAttentionSurface,
+      createSpriteGenSurface,
+      createUnetSegSurface,
+      createLstmForecastSurface,
+      createRustCpuSimSurface,
+      createMicroBenchSurface,
+      createXdpFilterSurface,
+      createPtcgLabSurface,
+      createOgjTakoSurface,
+      createKnodeHubSurface,
+      createMinicpuSurface,
+      createMemvizEbpfSurface,
+      createPtcgCvSurface,
+      createDelamainPipelineSurface,
+      createPipelineCitySurface,
+      createMakeRobotSurface,
+    ];
 
-    const scanner = createPtcgCvSurface();
-    scanner.pointer(200, 140, 'move');
-    scanner.triggerMove?.(0);
-    scanner.update(200);
-    scanner.triggerMove?.(1);
-    scanner.update(600);
-    scanner.pointer(600, 300, 'click');
-    scanner.dispose();
-
-    const robot = createMakeRobotSurface();
-    robot.update(120);
-    robot.triggerMove?.(0);
-    robot.update(260);
-    robot.triggerMove?.(1);
-    robot.update(480);
-    robot.pointer(180, 150, 'click');
-    robot.dispose();
-
-    const delamain = createDelamainPipelineSurface();
-    delamain.update(120);
-    delamain.triggerMove?.(0);
-    delamain.update(320);
-    delamain.pointer(100, 120, 'click');
-    delamain.triggerMove?.(1);
-    delamain.update(640);
-    delamain.pointer(80, 120, 'click');
-    delamain.dispose();
+    for (const factory of factories) {
+      const surface = factory();
+      surface.update(120);
+      surface.pointer(200, 140, 'move');
+      surface.triggerMove?.(0);
+      surface.update(340);
+      surface.triggerMove?.(1);
+      surface.update(720);
+      surface.pointer(200, 140, 'click');
+      surface.pointer(0, 0, 'leave');
+      surface.dispose();
+    }
   });
 
   it('clamps CV card tracking coordinates and steps the autonomous robot to collect a brick', () => {
