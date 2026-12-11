@@ -25,11 +25,11 @@ const NODE_H = 48;
 
 const SERVICE_NODES: readonly HubNode[] = [
   { id: 'ptcg', label: 'PTCG SIM', sub: 'ptcg.k-node.ch', x: 102, y: 74, latencyMs: 12 },
-  { id: 'wg', label: 'WIREGUARD', sub: 'Private VPN', x: 102, y: 162, latencyMs: 14 },
-  { id: 'rustdesk', label: 'RUSTDESK', sub: 'ed25519 Relay', x: 102, y: 250, latencyMs: 19 },
-  { id: 'vault', label: 'VAULT', sub: 'Auto-TLS Vault', x: 582, y: 74, latencyMs: 8 },
-  { id: 'beszel', label: 'BESZEL', sub: 'Live Telemetry', x: 582, y: 162, latencyMs: 6 },
-  { id: 'gpu', label: 'GPU MESH', sub: 'Tailscale Home', x: 582, y: 250, latencyMs: 11 },
+  { id: 'budget', label: 'BUDGET PWA', sub: 'budget.k-node.ch', x: 102, y: 162, latencyMs: 9 },
+  { id: 'relay', label: 'RELAY', sub: 'Key-Auth Peer', x: 102, y: 250, latencyMs: 19 },
+  { id: 'vault', label: 'VAULT', sub: 'Private TLS', x: 582, y: 74, latencyMs: 8 },
+  { id: 'metrics', label: 'TELEMETRY', sub: 'Mesh-Only Stats', x: 582, y: 162, latencyMs: 6 },
+  { id: 'gpu', label: 'GPU MESH', sub: 'Private Tunnel', x: 582, y: 250, latencyMs: 11 },
 ];
 
 export const createKnodeHubSurface: DemoFactory = (): DemoSurface => {
@@ -132,7 +132,7 @@ export const createKnodeHubSurface: DemoFactory = (): DemoSurface => {
       }
     });
 
-    // Center Caddy Auto-TLS Hub (true 1:1 circle!)
+    // Center Auto-TLS Hub (true 1:1 circle!)
     const aura = ctx.createRadialGradient(HUB.x, HUB.y, 12, HUB.x, HUB.y, 76);
     aura.addColorStop(0, 'rgba(45, 212, 191, 0.34)');
     aura.addColorStop(1, 'rgba(45, 212, 191, 0)');
@@ -155,7 +155,7 @@ export const createKnodeHubSurface: DemoFactory = (): DemoSurface => {
     ctx.fillText('k-node', HUB.x, HUB.y - 2);
     ctx.fillStyle = '#5eead4';
     ctx.font = `600 9.5px ${MONO}`;
-    ctx.fillText('CADDY TLS', HUB.x, HUB.y + 14);
+    ctx.fillText('AUTO-TLS', HUB.x, HUB.y + 14);
 
     // 6 Clean Symmetric Satellite Cards
     SERVICE_NODES.forEach((node, idx) => {
@@ -205,7 +205,7 @@ export const createKnodeHubSurface: DemoFactory = (): DemoSurface => {
     ctx.textAlign = 'left';
     ctx.fillStyle = 'rgba(148, 163, 184, 0.8)';
     ctx.font = `600 9.5px ${MONO}`;
-    ctx.fillText('INFOMANIAK VPS · 6/6 CONTAINERS ONLINE · ZERO OPEN HOME PORTS', 28, DEMO_H - 14);
+    ctx.fillText('EDGE ROUTER · ISOLATED CONTAINERS · ZERO OPEN LOCAL PORTS', 28, DEMO_H - 14);
   }
 
   function triggerMove(moveIndex: number): void {

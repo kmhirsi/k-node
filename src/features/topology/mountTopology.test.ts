@@ -39,4 +39,14 @@ describe('mountTopology', () => {
 
     cleanup();
   });
+
+  it('never exposes private admin or internal VPS subdomains in topology links', () => {
+    const publicUrls = TOPOLOGY_NODES.map((n) => n.publicUrl).filter(
+      (url): url is string => typeof url === 'string',
+    );
+    expect(publicUrls).toEqual(['https://ptcg.k-node.ch', 'https://budget.k-node.ch']);
+    for (const url of publicUrls) {
+      expect(url).not.toMatch(/\/(dash|vault|stats|vpn)\.k-node\.ch/i);
+    }
+  });
 });
