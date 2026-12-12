@@ -1,4 +1,10 @@
-import type { TopologyNode } from '../../data/site';
+export interface SpatialNode {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly z: number;
+  readonly radius: number;
+}
 
 export interface ViewportSize {
   readonly width: number;
@@ -10,31 +16,31 @@ export interface OrbitRotation {
   readonly pitch: number;
 }
 
-export interface ProjectedNode {
-  readonly node: TopologyNode;
+export interface ProjectedNode<T extends SpatialNode = SpatialNode> {
+  readonly node: T;
   readonly screenX: number;
   readonly screenY: number;
   readonly screenRadius: number;
   readonly depth: number;
 }
 
-export function projectTopology(
-  nodes: readonly TopologyNode[],
+export function projectTopology<T extends SpatialNode>(
+  nodes: readonly T[],
   viewport: ViewportSize,
   rotation: OrbitRotation,
-): ProjectedNode[] {
+): Array<ProjectedNode<T>> {
   const cosY = Math.cos(rotation.yaw);
   const sinY = Math.sin(rotation.yaw);
   const cosX = Math.cos(rotation.pitch);
   const sinX = Math.sin(rotation.pitch);
 
-  // Dynamically scale the 3D scene so it breathes across laptops, ultrawides, and 4K displays.
-  const minDim = Math.min(viewport.width, viewport.height);
-  const spread = Math.max(0.85, Math.min(1.9, minDim / 340));
-  const fov = 520 * spread;
+  // Dynamically scale the 3D scene so the full labyrinth breathes from phones to 4K monitors.
+  const fitRatio = Math.min(viewport.width / 500, viewport.height / 320);
+  const spread = Math.max(0.68, Math.min(1.85, fitRatio));
+  const fov = 560 * spread;
   const cameraZ = 220 * spread;
 
-  const projected: ProjectedNode[] = nodes.map((node) => {
+  const projected: Array<ProjectedNode<T>> = nodes.map((node) => {
     const sx = node.x * spread;
     const sy = node.y * spread;
     const sz = node.z * spread;
@@ -57,19 +63,20 @@ export function projectTopology(
   return projected;
 }
 
-export function hitTestNode(
-  projected: readonly ProjectedNode[],
+export function hitTestNode<T extends SpatialNode>(
+  projected: readonly ProjectedNode<T>[],
   x: number,
   y: number,
-  pad = 16,
-): TopologyNode | null {
+  pad: number | ((node: T) => number) = 14,
+): T | null {
   for (let i = projected.length - 1; i >= 0; i -= 1) {
     const entry = projected[i];
     if (!entry) {
       continue;
     }
+    const extraPad = typeof pad === 'function' ? pad(entry.node) : pad;
     const dist = Math.hypot(x - entry.screenX, y - entry.screenY);
-    if (dist <= entry.screenRadius + pad) {
+    if (dist <= entry.screenRadius + extraPad) {
       return entry.node;
     }
   }

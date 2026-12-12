@@ -4,7 +4,7 @@ Canonical visual specification for `k-node`. All future UI work and Delamain tic
 
 ## 1. Color Palette — Carbon & Electric Teal
 
-Near-neutral matte carbon hardware surfaces keep official third-party brand logos (EPFL red, Logitech G cyan, Pokéball, Beszel, WireGuard, etc.) crisp with zero color clash, while **Electric Teal** acts strictly as the live signal accent.
+Near-neutral matte carbon hardware surfaces keep official third-party brand logos (EPFL red, Logitech G cyan, Pokéball, Life Budget, Pipeline City, etc.) crisp with zero color clash, while **Electric Teal** acts strictly as the live signal accent.
 
 | Token             | Hex / Value                | Usage                                                                |
 | ----------------- | -------------------------- | -------------------------------------------------------------------- |

@@ -5,11 +5,11 @@
 
 ## Context
 
-`k-node.ch` serves as Khalil M'Hirsi's personal welcome hub, interactive 3D VPS node topology showcase, 3D TCG booster-pack project deck (with pluggable live interactive widgets), and sanitized CV section. It runs on a 2 GB RAM Ubuntu VPS behind Caddy auto-TLS alongside several other Docker services.
+`k-node.ch` serves as Khalil M'Hirsi's personal welcome hub, interactive 3D internet labyrinth topology showcase, 3D TCG booster-pack project deck (with pluggable live interactive widgets), and sanitized CV section. It runs as a lightweight static container behind automatic HTTPS edge routing alongside Khalil's public web apps.
 
 ## Decision
 
-Build `k-node.ch` as a zero-runtime-overhead static web application using **Vite + strict TypeScript + Tailwind CSS v4**, tested with **Vitest + jsdom**, and deployed as a lightweight static container (`caddy:2-alpine` file-server on `127.0.0.1:8085`) proxied by the host Caddy server.
+Build `k-node.ch` as a zero-runtime-overhead static web application using **Vite + strict TypeScript + Tailwind CSS v4**, tested with **Vitest + jsdom**, and deployed as a lightweight static file-server container behind automatic HTTPS edge routing.
 
 Each interactive feature (3D Node Topology, 3D Booster Pack, and pluggable Project Card Interactive Demos) separates **pure deterministic state/math/model modules** (unit-tested in Vitest) from thin DOM/Canvas renderers.
 
