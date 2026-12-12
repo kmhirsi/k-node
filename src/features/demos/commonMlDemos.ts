@@ -5,12 +5,13 @@ import {
   type DemoSurface,
   MONO,
   type PointerKind,
+  SANS,
   createSurfaceCanvas,
   inRect,
   roundRect,
 } from './surface';
 
-// 1. SpriteGen (DNN/pokemon_sprites) — Detailed Artwork -> Gen 5 18x18 Pixel Sprite Wipe
+// 1. SpriteGen — Smooth Artwork <-> Pixel Sprite Wipe (User Favorite — kept iconic & clean)
 const SPRITE_GRID: readonly string[] = [
   '....11......11....',
   '...1221....1221...',
@@ -37,7 +38,7 @@ const SPRITE_PALETTES: readonly {
   readonly colors: Record<string, string>;
 }[] = [
   {
-    name: 'GEN5 CLASSIC',
+    name: 'CLASSIC',
     colors: { '1': '#1a1033', '2': '#9333ea', '3': '#fde047', '4': '#fb7185', '5': '#f3e8ff' },
   },
   {
@@ -66,10 +67,10 @@ export const createSpriteGenSurface: DemoFactory = (): DemoSurface => {
     const sweepAge = tSec - sweepStart;
     const splitFrac =
       sweepAge >= 0 && sweepAge < 1.3
-        ? 0.36 + (sweepAge / 1.3) * 0.28
+        ? 0.32 + (sweepAge / 1.3) * 0.36
         : manualSplit !== null
           ? manualSplit
-          : 0.5 + 0.045 * Math.sin(tSec * 1.2);
+          : 0.5 + 0.05 * Math.sin(tSec * 1.2);
 
     const palette = SPRITE_PALETTES[paletteIdx] ?? SPRITE_PALETTES[0]!;
     const c1 = palette.colors['1'] ?? '#1a1033';
@@ -84,127 +85,123 @@ export const createSpriteGenSurface: DemoFactory = (): DemoSurface => {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, DEMO_W, DEMO_H);
 
-    // Wide crisp split comparison frame
-    const vx = 24;
-    const vy = 20;
-    const vw = DEMO_W - 48;
-    const vh = 258;
+    // Spacious full-bleed split showcase frame
+    const vx = 18;
+    const vy = 16;
+    const vw = DEMO_W - 36;
+    const vh = 264;
     const splitX = vx + vw * Math.max(0.14, Math.min(0.86, splitFrac));
 
-    roundRect(ctx, vx, vy, vw, vh, 10);
+    roundRect(ctx, vx, vy, vw, vh, 12);
     ctx.fillStyle = '#0d061a';
     ctx.fill();
     ctx.strokeStyle = 'rgba(192, 132, 252, 0.36)';
-    ctx.lineWidth = 1.3;
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
     const cx = vx + vw / 2;
     const cy = vy + vh / 2 + 8;
 
-    // Subtle Gen-5 battle ground platform ellipse
     ctx.save();
-    roundRect(ctx, vx + 1, vy + 1, vw - 2, vh - 2, 9);
+    roundRect(ctx, vx + 1, vy + 1, vw - 2, vh - 2, 11);
     ctx.clip();
 
-    const platform = ctx.createRadialGradient(cx, cy + 78, 12, cx, cy + 78, 150);
-    platform.addColorStop(0, 'rgba(192, 132, 252, 0.28)');
+    // Ground platform aura
+    const platform = ctx.createRadialGradient(cx, cy + 84, 14, cx, cy + 84, 162);
+    platform.addColorStop(0, 'rgba(192, 132, 252, 0.3)');
     platform.addColorStop(1, 'rgba(192, 132, 252, 0)');
     ctx.fillStyle = platform;
     ctx.beginPath();
-    ctx.ellipse(cx, cy + 78, 150, 32, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy + 84, 162, 34, 0, 0, Math.PI * 2);
     ctx.fill();
 
-    // Left clip: High-res cel-shaded creature artwork
+    // Left clip: Smooth cel-shaded creature artwork
     ctx.save();
     ctx.beginPath();
     ctx.rect(vx, vy, splitX - vx, vh);
     ctx.clip();
 
-    // Soft studio glow behind smooth artwork
-    const artGlow = ctx.createRadialGradient(cx - 10, cy - 10, 14, cx, cy, 130);
-    artGlow.addColorStop(0, `${c2}55`);
+    const artGlow = ctx.createRadialGradient(cx - 10, cy - 10, 14, cx, cy, 140);
+    artGlow.addColorStop(0, `${c2}58`);
     artGlow.addColorStop(1, 'rgba(13, 6, 26, 0)');
     ctx.fillStyle = artGlow;
     ctx.fillRect(vx, vy, splitX - vx, vh);
 
-    // Smooth pointed ears
     ctx.fillStyle = c2;
     ctx.strokeStyle = c1;
-    ctx.lineWidth = 4;
+    ctx.lineWidth = 4.2;
     ctx.beginPath();
-    ctx.moveTo(cx - 56, cy - 34);
-    ctx.quadraticCurveTo(cx - 66, cy - 96, cx - 22, cy - 58);
-    ctx.lineTo(cx + 22, cy - 58);
-    ctx.quadraticCurveTo(cx + 66, cy - 96, cx + 56, cy - 34);
-    ctx.quadraticCurveTo(cx + 82, cy + 8, cx + 56, cy + 56);
-    ctx.quadraticCurveTo(cx, cy + 86, cx - 56, cy + 56);
-    ctx.quadraticCurveTo(cx - 82, cy + 8, cx - 56, cy - 34);
+    ctx.moveTo(cx - 60, cy - 36);
+    ctx.quadraticCurveTo(cx - 70, cy - 102, cx - 24, cy - 62);
+    ctx.lineTo(cx + 24, cy - 62);
+    ctx.quadraticCurveTo(cx + 70, cy - 102, cx + 60, cy - 36);
+    ctx.quadraticCurveTo(cx + 88, cy + 8, cx + 60, cy + 60);
+    ctx.quadraticCurveTo(cx, cy + 92, cx - 60, cy + 60);
+    ctx.quadraticCurveTo(cx - 88, cy + 8, cx - 60, cy - 36);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
 
-    // Inner ear highlights (both sides)
+    // Inner ear highlights
     ctx.fillStyle = c5;
     ctx.beginPath();
-    ctx.moveTo(cx - 46, cy - 42);
-    ctx.lineTo(cx - 48, cy - 72);
-    ctx.lineTo(cx - 28, cy - 52);
+    ctx.moveTo(cx - 49, cy - 45);
+    ctx.lineTo(cx - 51, cy - 77);
+    ctx.lineTo(cx - 30, cy - 55);
     ctx.closePath();
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(cx + 46, cy - 42);
-    ctx.lineTo(cx + 48, cy - 72);
-    ctx.lineTo(cx + 28, cy - 52);
+    ctx.moveTo(cx + 49, cy - 45);
+    ctx.lineTo(cx + 51, cy - 77);
+    ctx.lineTo(cx + 30, cy - 55);
     ctx.closePath();
     ctx.fill();
 
-    // Chest crest + both eyes
+    // Chest crest + expressive eyes
     ctx.fillStyle = c5;
     ctx.beginPath();
-    ctx.ellipse(cx, cy + 28, 40, 30, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy + 30, 42, 32, 0, 0, Math.PI * 2);
     ctx.fill();
 
     for (const dir of [-1, 1] as const) {
       ctx.fillStyle = c1;
       ctx.beginPath();
-      ctx.ellipse(cx + dir * 28, cy - 12, 13, 15, dir * 0.1, 0, Math.PI * 2);
+      ctx.ellipse(cx + dir * 30, cy - 13, 14, 16, dir * 0.1, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = c3;
       ctx.beginPath();
-      ctx.ellipse(cx + dir * 26, cy - 12, 8.5, 11, dir * 0.1, 0, Math.PI * 2);
+      ctx.ellipse(cx + dir * 28, cy - 13, 9, 11.5, dir * 0.1, 0, Math.PI * 2);
       ctx.fill();
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
-      ctx.arc(cx + dir * 26 - 3, cy - 17, 3.5, 0, Math.PI * 2);
+      ctx.arc(cx + dir * 28 - 3, cy - 18, 3.8, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // Blush gem
     ctx.fillStyle = c4;
     ctx.beginPath();
-    ctx.ellipse(cx, cy + 2, 10, 6, 0, 0, Math.PI * 2);
+    ctx.ellipse(cx, cy + 2, 11, 6.5, 0, 0, Math.PI * 2);
     ctx.fill();
     ctx.restore();
 
-    // Right clip: Crisp 18x18 Gen 5 pixel sprite + pixel grid overlay
+    // Right clip: Crisp 18x18 pixel sprite + faint pixel grid
     ctx.save();
     ctx.beginPath();
     ctx.rect(splitX, vy, vx + vw - splitX, vh);
     ctx.clip();
 
-    // Retro pixel grid background on right half
     ctx.strokeStyle = 'rgba(94, 234, 212, 0.06)';
     ctx.lineWidth = 1;
-    const px = 11;
+    const px = 12;
     const gx0 = Math.round(cx - 9 * px);
     const gy0 = Math.round(cy - 9 * px);
-    for (let x = gx0 - 88; x < vx + vw; x += px) {
+    for (let x = gx0 - 96; x < vx + vw; x += px) {
       ctx.beginPath();
       ctx.moveTo(x, vy);
       ctx.lineTo(x, vy + vh);
       ctx.stroke();
     }
-    for (let y = gy0 - 44; y < vy + vh; y += px) {
+    for (let y = gy0 - 48; y < vy + vh; y += px) {
       ctx.beginPath();
       ctx.moveTo(splitX, y);
       ctx.lineTo(vx + vw, y);
@@ -218,62 +215,60 @@ export const createSpriteGenSurface: DemoFactory = (): DemoSurface => {
           continue;
         }
         ctx.fillStyle = palette.colors[ch] ?? c2;
-        ctx.fillRect(gx0 + cIdx * px, gy0 + rIdx * px, px - 0.5, px - 0.5);
+        ctx.fillRect(gx0 + cIdx * px, gy0 + rIdx * px, px - 0.6, px - 0.6);
       }
     });
     ctx.restore();
 
-    // Crisp wipe divider + drag handle pill
+    // Clean wipe bar + drag handle
     ctx.strokeStyle = '#e879f9';
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.4;
     ctx.beginPath();
     ctx.moveTo(splitX, vy + 2);
     ctx.lineTo(splitX, vy + vh - 2);
     ctx.stroke();
 
-    roundRect(ctx, splitX - 11, vy + vh / 2 - 14, 22, 28, 6);
+    roundRect(ctx, splitX - 13, vy + vh / 2 - 16, 26, 32, 7);
     ctx.fillStyle = '#180c2e';
     ctx.fill();
     ctx.strokeStyle = '#e879f9';
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 1.8;
     ctx.stroke();
     ctx.fillStyle = '#f5d0fe';
-    ctx.font = `700 10px ${MONO}`;
+    ctx.font = `700 13px ${MONO}`;
     ctx.textAlign = 'center';
-    ctx.fillText('⇄', splitX, vy + vh / 2 + 4);
+    ctx.textBaseline = 'middle';
+    ctx.fillText('⇄', splitX, vy + vh / 2 + 0.5);
 
-    // Top-left & top-right corner labels inside frame
+    // Bold readable corner labels
+    ctx.textBaseline = 'alphabetic';
     ctx.fillStyle = '#e9d5ff';
-    ctx.font = `700 10.5px ${MONO}`;
+    ctx.font = `700 13px ${MONO}`;
     ctx.textAlign = 'left';
-    ctx.fillText('HD ARTWORK INPUT', vx + 14, vy + 22);
+    ctx.fillText('ARTWORK', vx + 16, vy + 26);
     ctx.textAlign = 'right';
     ctx.fillStyle = '#5eead4';
-    ctx.fillText('GEN-5 SPRITE (64×64)', vx + vw - 14, vy + 22);
+    ctx.fillText('PIXEL SPRITE', vx + vw - 16, vy + 26);
     ctx.restore();
 
-    // Clean non-overlapping bottom bar: Left label | Center swatches | Right hint
-    const footY = 306;
+    // Clean uncluttered palette footer
+    const footY = 309;
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#d8b4fe';
-    ctx.font = `700 11px ${MONO}`;
-    ctx.fillText(`PALETTE: ${palette.name}`, 24, footY);
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#e9d5ff';
+    ctx.font = `700 13px ${MONO}`;
+    ctx.fillText(palette.name, 22, footY);
 
     const vals = [c1, c2, c3, c4, c5];
-    const swatchStartX = 278;
+    const swatchStartX = DEMO_W - 22 - vals.length * 28;
     vals.forEach((col, i) => {
       ctx.fillStyle = col;
-      roundRect(ctx, swatchStartX + i * 26, footY - 14, 18, 18, 4);
+      roundRect(ctx, swatchStartX + i * 28, footY - 10, 20, 20, 5);
       ctx.fill();
       ctx.strokeStyle = 'rgba(255,255,255,0.45)';
-      ctx.lineWidth = 1;
+      ctx.lineWidth = 1.2;
       ctx.stroke();
     });
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = `600 10px ${MONO}`;
-    ctx.fillText('MOVE WIPE · CLICK PALETTE', DEMO_W - 24, footY);
   }
 
   function triggerMove(moveIndex: number): void {
@@ -297,8 +292,8 @@ export const createSpriteGenSurface: DemoFactory = (): DemoSurface => {
         manualSplit = null;
         return;
       }
-      if (kind === 'move' && x >= 24 && x <= DEMO_W - 24) {
-        manualSplit = (x - 24) / (DEMO_W - 48);
+      if (kind === 'move' && x >= 18 && x <= DEMO_W - 18) {
+        manualSplit = (x - 18) / (DEMO_W - 36);
       } else if (kind === 'click') {
         paletteIdx = (paletteIdx + 1) % SPRITE_PALETTES.length;
       }
@@ -309,8 +304,8 @@ export const createSpriteGenSurface: DemoFactory = (): DemoSurface => {
   };
 };
 
-// 2. U-Net Seg (DNN/segmentation) — Labeled U-Net + Real Object Silhouette Masks (PASCAL VOC)
-interface VocRegion {
+// 2. U-Net Seg — Full-Bleed Scene Split: Raw Photo <-> AI Object Masks
+interface SceneObject {
   readonly id: 'plane' | 'person' | 'car' | 'dog';
   readonly label: string;
   readonly color: string;
@@ -318,19 +313,18 @@ interface VocRegion {
   readonly y: number;
   readonly w: number;
   readonly h: number;
-  readonly iou: string;
 }
 
-const VOC_REGIONS: readonly VocRegion[] = [
-  { id: 'plane', label: 'aeroplane', color: '#38bdf8', x: 64, y: 146, w: 148, h: 46, iou: '0.84' },
-  { id: 'person', label: 'person', color: '#2dd4bf', x: 244, y: 186, w: 56, h: 102, iou: '0.88' },
-  { id: 'car', label: 'car', color: '#fbbf24', x: 342, y: 214, w: 162, h: 74, iou: '0.81' },
-  { id: 'dog', label: 'dog', color: '#f472b6', x: 536, y: 230, w: 82, h: 58, iou: '0.79' },
+const SCENE_OBJECTS: readonly SceneObject[] = [
+  { id: 'plane', label: 'PLANE', color: '#38bdf8', x: 56, y: 54, w: 192, h: 64 },
+  { id: 'person', label: 'PERSON', color: '#2dd4bf', x: 244, y: 152, w: 72, h: 132 },
+  { id: 'car', label: 'CAR', color: '#fbbf24', x: 344, y: 192, w: 204, h: 94 },
+  { id: 'dog', label: 'DOG', color: '#f472b6', x: 554, y: 214, w: 92, h: 68 },
 ];
 
-function drawVocSilhouette(
+function drawSceneSilhouette(
   ctx: CanvasRenderingContext2D,
-  reg: VocRegion,
+  obj: SceneObject,
   fill: string,
   stroke: string,
   lineW: number,
@@ -340,109 +334,159 @@ function drawVocSilhouette(
   ctx.strokeStyle = stroke;
   ctx.lineWidth = lineW;
   ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
 
-  if (reg.id === 'plane') {
-    const x = reg.x;
-    const y = reg.y + 22;
+  if (obj.id === 'plane') {
+    const x = obj.x;
+    const y = obj.y + 30;
     ctx.beginPath();
-    ctx.moveTo(x + 12, y + 6);
-    ctx.lineTo(x + 48, y + 2);
-    ctx.lineTo(x + 84, y - 16);
-    ctx.lineTo(x + 100, y - 14);
-    ctx.lineTo(x + 88, y + 1);
-    ctx.lineTo(x + 132, y - 1);
-    ctx.quadraticCurveTo(x + 146, y + 4, x + 134, y + 10);
+    ctx.moveTo(x + 14, y + 8);
+    ctx.lineTo(x + 62, y + 3);
+    ctx.lineTo(x + 110, y - 22);
+    ctx.lineTo(x + 132, y - 19);
+    ctx.lineTo(x + 114, y + 1);
+    ctx.lineTo(x + 172, y - 2);
+    ctx.quadraticCurveTo(x + 190, y + 5, x + 174, y + 14);
+    ctx.lineTo(x + 106, y + 16);
+    ctx.lineTo(x + 80, y + 28);
+    ctx.lineTo(x + 62, y + 25);
+    ctx.lineTo(x + 74, y + 15);
+    ctx.lineTo(x + 22, y + 16);
+    ctx.lineTo(x + 8, y - 6);
+    ctx.lineTo(x + 22, y - 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (obj.id === 'person') {
+    const cx = obj.x + obj.w / 2;
+    const top = obj.y + 4;
+    ctx.beginPath();
+    ctx.arc(cx, top + 16, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.beginPath();
+    ctx.moveTo(cx - 20, top + 38);
+    ctx.quadraticCurveTo(cx, top + 31, cx + 20, top + 38);
+    ctx.lineTo(cx + 28, top + 76);
+    ctx.lineTo(cx + 16, top + 79);
+    ctx.lineTo(cx + 13, top + 56);
+    ctx.lineTo(cx + 17, top + 124);
+    ctx.lineTo(cx + 4, top + 124);
+    ctx.lineTo(cx, top + 86);
+    ctx.lineTo(cx - 4, top + 124);
+    ctx.lineTo(cx - 17, top + 124);
+    ctx.lineTo(cx - 13, top + 56);
+    ctx.lineTo(cx - 16, top + 79);
+    ctx.lineTo(cx - 28, top + 76);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else if (obj.id === 'car') {
+    const x = obj.x;
+    const y = obj.y;
+    ctx.beginPath();
+    ctx.moveTo(x + 10, y + 68);
+    ctx.lineTo(x + 18, y + 40);
+    ctx.lineTo(x + 54, y + 35);
     ctx.lineTo(x + 82, y + 12);
-    ctx.lineTo(x + 62, y + 20);
-    ctx.lineTo(x + 48, y + 18);
-    ctx.lineTo(x + 56, y + 11);
-    ctx.lineTo(x + 18, y + 12);
-    ctx.lineTo(x + 6, y - 4);
-    ctx.lineTo(x + 16, y - 4);
+    ctx.lineTo(x + 148, y + 12);
+    ctx.lineTo(x + 176, y + 35);
+    ctx.lineTo(x + 198, y + 43);
+    ctx.lineTo(x + 200, y + 68);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
-  } else if (reg.id === 'person') {
-    const cx = reg.x + reg.w / 2;
-    const top = reg.y + 4;
-    // Head
-    ctx.beginPath();
-    ctx.arc(cx, top + 12, 11, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    // Torso & legs silhouette
-    ctx.beginPath();
-    ctx.moveTo(cx - 16, top + 28);
-    ctx.quadraticCurveTo(cx, top + 23, cx + 16, top + 28);
-    ctx.lineTo(cx + 22, top + 58);
-    ctx.lineTo(cx + 13, top + 60);
-    ctx.lineTo(cx + 10, top + 42);
-    ctx.lineTo(cx + 13, top + 96);
-    ctx.lineTo(cx + 3, top + 96);
-    ctx.lineTo(cx, top + 66);
-    ctx.lineTo(cx - 3, top + 96);
-    ctx.lineTo(cx - 13, top + 96);
-    ctx.lineTo(cx - 10, top + 42);
-    ctx.lineTo(cx - 13, top + 60);
-    ctx.lineTo(cx - 22, top + 58);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  } else if (reg.id === 'car') {
-    const x = reg.x;
-    const y = reg.y;
-    ctx.beginPath();
-    ctx.moveTo(x + 8, y + 54);
-    ctx.lineTo(x + 14, y + 32);
-    ctx.lineTo(x + 42, y + 28);
-    ctx.lineTo(x + 64, y + 10);
-    ctx.lineTo(x + 116, y + 10);
-    ctx.lineTo(x + 138, y + 28);
-    ctx.lineTo(x + 156, y + 34);
-    ctx.lineTo(x + 158, y + 54);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-    // Wheels
-    for (const wx of [x + 38, x + 126]) {
+
+    for (const wx of [x + 48, x + 160]) {
       ctx.beginPath();
-      ctx.arc(wx, y + 58, 12, 0, Math.PI * 2);
+      ctx.arc(wx, y + 72, 16, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
     }
   } else {
-    // Dog silhouette
-    const x = reg.x;
-    const y = reg.y;
+    const x = obj.x;
+    const y = obj.y;
     ctx.beginPath();
-    ctx.moveTo(x + 10, y + 34);
-    ctx.lineTo(x + 4, y + 20);
-    ctx.lineTo(x + 14, y + 24);
-    ctx.lineTo(x + 50, y + 22);
-    ctx.lineTo(x + 60, y + 8);
-    ctx.lineTo(x + 70, y + 10);
-    ctx.lineTo(x + 78, y + 18);
-    ctx.lineTo(x + 74, y + 25);
-    ctx.lineTo(x + 64, y + 25);
-    ctx.lineTo(x + 62, y + 54);
-    ctx.lineTo(x + 53, y + 54);
-    ctx.lineTo(x + 52, y + 39);
-    ctx.lineTo(x + 26, y + 39);
-    ctx.lineTo(x + 24, y + 54);
-    ctx.lineTo(x + 15, y + 54);
+    ctx.moveTo(x + 12, y + 38);
+    ctx.lineTo(x + 4, y + 22);
+    ctx.lineTo(x + 16, y + 27);
+    ctx.lineTo(x + 56, y + 25);
+    ctx.lineTo(x + 68, y + 8);
+    ctx.lineTo(x + 80, y + 11);
+    ctx.lineTo(x + 90, y + 21);
+    ctx.lineTo(x + 85, y + 30);
+    ctx.lineTo(x + 73, y + 30);
+    ctx.lineTo(x + 70, y + 64);
+    ctx.lineTo(x + 60, y + 64);
+    ctx.lineTo(x + 59, y + 46);
+    ctx.lineTo(x + 28, y + 46);
+    ctx.lineTo(x + 26, y + 64);
+    ctx.lineTo(x + 16, y + 64);
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
   }
+
   ctx.restore();
+}
+
+function drawSceneBase(
+  c: CanvasRenderingContext2D,
+  sx: number,
+  sy: number,
+  sw: number,
+  sh: number,
+): void {
+  // Twilight sky
+  const sky = c.createLinearGradient(0, sy, 0, sy + 185);
+  sky.addColorStop(0, '#092430');
+  sky.addColorStop(1, '#0e3642');
+  c.fillStyle = sky;
+  c.fillRect(sx, sy, sw, 186);
+
+  // Soft stylized clouds
+  c.fillStyle = 'rgba(153, 246, 228, 0.08)';
+  for (const [cx, cy, rx, ry] of [
+    [190, 92, 54, 15],
+    [485, 76, 68, 17],
+    [580, 118, 44, 12],
+  ] as const) {
+    c.beginPath();
+    c.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    c.fill();
+  }
+
+  // Distant horizon hills
+  c.fillStyle = '#092028';
+  c.beginPath();
+  c.moveTo(sx, sy + 186);
+  c.quadraticCurveTo(sx + 180, sy + 142, sx + 350, sy + 178);
+  c.quadraticCurveTo(sx + 500, sy + 138, sx + sw, sy + 172);
+  c.lineTo(sx + sw, sy + 186);
+  c.closePath();
+  c.fill();
+
+  // Ground / road
+  c.fillStyle = '#09151a';
+  c.fillRect(sx, sy + 186, sw, sh - 186);
+
+  c.strokeStyle = 'rgba(148, 163, 184, 0.2)';
+  c.lineWidth = 2;
+  c.setLineDash([18, 16]);
+  c.beginPath();
+  c.moveTo(sx + 18, sy + 266);
+  c.lineTo(sx + sw - 18, sy + 266);
+  c.stroke();
+  c.setLineDash([]);
 }
 
 export const createUnetSegSurface: DemoFactory = (): DemoSurface => {
   const { canvas, ctx } = createSurfaceCanvas();
   let lastTimeMs = 0;
-  let activeRegion = 1;
-  let skipPulseStart = -10;
-  let maskSweepStart = -10;
+  let manualSplit: number | null = null;
+  let sweepStart = -10;
+  let edgeFlashStart = -10;
 
   function draw(timeMs: number): void {
     lastTimeMs = timeMs;
@@ -450,8 +494,15 @@ export const createUnetSegSurface: DemoFactory = (): DemoSurface => {
       return;
     }
     const tSec = timeMs / 1000;
-    const skipAge = tSec - skipPulseStart;
-    const maskAge = tSec - maskSweepStart;
+    const sweepAge = tSec - sweepStart;
+    const edgeLit = tSec - edgeFlashStart >= 0 && tSec - edgeFlashStart < 1.1;
+
+    const splitFrac =
+      sweepAge >= 0 && sweepAge < 1.6
+        ? 0.08 + (sweepAge / 1.6) * 0.84
+        : manualSplit !== null
+          ? manualSplit
+          : 0.48 + 0.16 * Math.sin(tSec * 0.75);
 
     const bg = ctx.createLinearGradient(0, 0, 0, DEMO_H);
     bg.addColorStop(0, '#07222b');
@@ -459,145 +510,117 @@ export const createUnetSegSurface: DemoFactory = (): DemoSurface => {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, DEMO_W, DEMO_H);
 
-    // Header
-    ctx.fillStyle = '#99f6e4';
-    ctx.font = `700 10.5px ${MONO}`;
-    ctx.textAlign = 'left';
-    ctx.fillText('U-NET · RESNET50 ENCODER → DECODER', 24, 22);
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#5eead4';
-    ctx.fillText('PASCAL VOC 21 · mIoU 0.83', DEMO_W - 24, 22);
+    const sx = 18;
+    const sy = 16;
+    const sw = DEMO_W - 36;
+    const sh = DEMO_H - 32;
+    const splitX = sx + sw * Math.max(0.08, Math.min(0.92, splitFrac));
 
-    // Top U-shaped Encoder -> Bottleneck -> Decoder diagram
-    const encX = [104, 174, 244, 342, 440, 510, 580];
-    const ys = [46, 56, 66, 76, 66, 56, 46];
-    const hs = [42, 34, 26, 20, 26, 34, 42];
-    const skipLit = skipAge >= 0 && skipAge < 1.2;
-
-    for (let i = 0; i < 3; i += 1) {
-      const y = ys[i] ?? 50;
-      ctx.strokeStyle = skipLit ? '#5eead4' : 'rgba(94, 234, 212, 0.28)';
-      ctx.lineWidth = skipLit ? 2.1 : 1.1;
-      ctx.setLineDash([4, 4]);
-      ctx.beginPath();
-      ctx.moveTo((encX[i] ?? 0) + 18, y);
-      ctx.lineTo((encX[6 - i] ?? 0) - 18, y);
-      ctx.stroke();
-      ctx.setLineDash([]);
-    }
-    encX.forEach((x, idx) => {
-      const y = ys[idx] ?? 55;
-      const h = hs[idx] ?? 28;
-      const wave = Math.floor(tSec * 4.2) % 7 === idx;
-      roundRect(ctx, x - 16, y - h / 2, 32, h, 4);
-      ctx.fillStyle =
-        idx === 3
-          ? 'rgba(45, 212, 191, 0.36)'
-          : wave
-            ? 'rgba(94, 234, 212, 0.32)'
-            : 'rgba(13, 107, 122, 0.28)';
-      ctx.fill();
-      ctx.strokeStyle = wave || idx === 3 ? '#5eead4' : 'rgba(94, 234, 212, 0.5)';
-      ctx.lineWidth = 1.3;
-      ctx.stroke();
-    });
-    ctx.fillStyle = '#85939a';
-    ctx.font = `600 9px ${MONO}`;
-    ctx.textAlign = 'center';
-    ctx.fillText('ENC', 174, 96);
-    ctx.fillStyle = '#5eead4';
-    ctx.fillText('BOTTLENECK', 342, 101);
-    ctx.fillStyle = '#85939a';
-    ctx.fillText('DEC', 510, 96);
-
-    // Bottom Scene Viewport with real stylized skyline/road + semantic pixel silhouettes
-    const sx = 24;
-    const sy = 114;
-    const sw = DEMO_W - 48;
-    const sh = 202;
-    roundRect(ctx, sx, sy, sw, sh, 8);
+    roundRect(ctx, sx, sy, sw, sh, 12);
     ctx.fillStyle = '#071318';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(94, 234, 212, 0.34)';
-    ctx.lineWidth = 1.2;
+    ctx.strokeStyle = 'rgba(94, 234, 212, 0.36)';
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
     ctx.save();
-    roundRect(ctx, sx + 1, sy + 1, sw - 2, sh - 2, 7);
+    roundRect(ctx, sx + 1, sy + 1, sw - 2, sh - 2, 11);
     ctx.clip();
 
-    // Subtle sky & ground plane horizon
-    const skyGrad = ctx.createLinearGradient(0, sy, 0, sy + 125);
-    skyGrad.addColorStop(0, '#0a1f28');
-    skyGrad.addColorStop(1, '#0d2a34');
-    ctx.fillStyle = skyGrad;
-    ctx.fillRect(sx, sy, sw, 126);
+    drawSceneBase(ctx, sx, sy, sw, sh);
 
-    ctx.fillStyle = '#0a1418';
-    ctx.fillRect(sx, sy + 126, sw, sh - 126);
-    ctx.strokeStyle = 'rgba(94, 234, 212, 0.14)';
+    // LEFT side of scanner: Plain dark scene photo (unlabeled world)
+    ctx.save();
     ctx.beginPath();
-    ctx.moveTo(sx, sy + 126);
-    ctx.lineTo(sx + sw, sy + 126);
-    ctx.stroke();
-
-    // Dashed road line
-    ctx.strokeStyle = 'rgba(148, 163, 184, 0.16)';
-    ctx.setLineDash([14, 14]);
-    ctx.beginPath();
-    ctx.moveTo(sx + 16, sy + 178);
-    ctx.lineTo(sx + sw - 16, sy + 178);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    const sweepFrac = maskAge >= 0 && maskAge < 1.5 ? maskAge / 1.5 : 1;
-    const sweepRight = sx + sw * sweepFrac;
-
-    VOC_REGIONS.forEach((reg, idx) => {
-      const revealed = reg.x + reg.w * 0.35 <= sweepRight;
-      const focused = idx === activeRegion;
-
-      // Base grayscale raw scene object + semantic mask fill when revealed
-      drawVocSilhouette(
-        ctx,
-        reg,
-        revealed ? `${reg.color}${focused ? '68' : '42'}` : 'rgba(148, 163, 184, 0.24)',
-        revealed ? reg.color : 'rgba(148, 163, 184, 0.45)',
-        focused ? 2.4 : 1.5,
-      );
-
-      if (revealed) {
-        const tag = `${reg.label} ${reg.iou}`;
-        ctx.font = `700 9.5px ${MONO}`;
-        const tw = ctx.measureText(tag).width + 10;
-        const tx = Math.min(sx + sw - tw - 8, reg.x);
-        const ty = Math.max(sy + 8, reg.y - 18);
-        roundRect(ctx, tx, ty, tw, 15, 3);
-        ctx.fillStyle = reg.color;
-        ctx.fill();
-        ctx.fillStyle = '#041014';
-        ctx.textAlign = 'left';
-        ctx.fillText(tag, tx + 5, ty + 11);
-      }
-    });
-
-    if (maskAge >= 0 && maskAge < 1.5) {
-      ctx.strokeStyle = '#5eead4';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(sweepRight, sy);
-      ctx.lineTo(sweepRight, sy + sh);
-      ctx.stroke();
+    ctx.rect(sx, sy, splitX - sx, sh);
+    ctx.clip();
+    for (const obj of SCENE_OBJECTS) {
+      drawSceneSilhouette(ctx, obj, 'rgba(148, 163, 184, 0.34)', 'rgba(203, 213, 225, 0.55)', 1.8);
     }
+    ctx.restore();
+
+    // RIGHT side of scanner: Vivid color-coded AI segmentation masks
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(splitX, sy, sx + sw - splitX, sh);
+    ctx.clip();
+
+    // Faint cyan AI scan tint
+    ctx.fillStyle = 'rgba(20, 184, 166, 0.08)';
+    ctx.fillRect(splitX, sy, sx + sw - splitX, sh);
+
+    for (const obj of SCENE_OBJECTS) {
+      drawSceneSilhouette(
+        ctx,
+        obj,
+        `${obj.color}6e`,
+        edgeLit ? '#ffffff' : obj.color,
+        edgeLit ? 3.4 : 2.5,
+      );
+    }
+    ctx.restore();
+
+    // Crisp object tag pills (only appear once the AI scanner passes the object center)
+    for (const obj of SCENE_OBJECTS) {
+      const revealed = obj.x + obj.w * 0.45 >= splitX;
+      if (!revealed) {
+        continue;
+      }
+      ctx.font = `700 13.5px ${MONO}`;
+      const tw = ctx.measureText(obj.label).width + 18;
+      const tx = Math.max(sx + 10, Math.min(sx + sw - tw - 10, obj.x + obj.w / 2 - tw / 2));
+      const ty = Math.max(sy + 44, obj.y - 28);
+      roundRect(ctx, tx, ty, tw, 24, 6);
+      ctx.fillStyle = obj.color;
+      ctx.fill();
+      ctx.fillStyle = '#041216';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(obj.label, tx + tw / 2, ty + 12.5);
+    }
+
+    // Glowing AI vision scanner divider (handle sits in clear upper sky so it never covers tags!)
+    ctx.strokeStyle = '#5eead4';
+    ctx.lineWidth = 2.6;
+    ctx.beginPath();
+    ctx.moveTo(splitX, sy);
+    ctx.lineTo(splitX, sy + sh);
+    ctx.stroke();
+
+    const handleY = sy + 96;
+    roundRect(ctx, splitX - 14, handleY - 16, 28, 32, 7);
+    ctx.fillStyle = '#062028';
+    ctx.fill();
+    ctx.strokeStyle = '#5eead4';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+    ctx.fillStyle = '#ccfbf1';
+    ctx.font = `700 14px ${MONO}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('⇄', splitX, handleY + 0.5);
+
+    // Clean top corner badges
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = `700 14.5px ${MONO}`;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.fillText('PHOTO', sx + 16, sy + 28);
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#5eead4';
+    ctx.fillText('AI OBJECT MASKS', sx + sw - 16, sy + 28);
+
     ctx.restore();
   }
 
   function triggerMove(moveIndex: number): void {
     const tSec = lastTimeMs / 1000;
     if (moveIndex === 0) {
-      skipPulseStart = tSec;
+      edgeFlashStart = tSec;
+      manualSplit = 0.12;
     } else {
-      maskSweepStart = tSec;
+      sweepStart = tSec;
+      manualSplit = null;
     }
     draw(lastTimeMs);
   }
@@ -608,15 +631,17 @@ export const createUnetSegSurface: DemoFactory = (): DemoSurface => {
     canvas,
     update: draw,
     triggerMove,
-    pointer(x: number, y: number, kind: PointerKind): void {
+    pointer(x: number, _y: number, kind: PointerKind): void {
       if (kind === 'leave') {
+        manualSplit = null;
         return;
       }
-      VOC_REGIONS.forEach((reg, idx) => {
-        if (inRect(x, y, reg)) {
-          activeRegion = idx;
-        }
-      });
+      if (kind === 'move' && x >= 18 && x <= DEMO_W - 18) {
+        manualSplit = (x - 18) / (DEMO_W - 36);
+      } else if (kind === 'click') {
+        sweepStart = lastTimeMs / 1000;
+        manualSplit = null;
+      }
     },
     dispose(): void {
       /* nothing to release */
@@ -624,65 +649,46 @@ export const createUnetSegSurface: DemoFactory = (): DemoSurface => {
   };
 };
 
-// 3. LSTM Forecast (DNN/time_series) — Rich Grid, Area Gradient, Wider Forecast Cone & Gate Bars
-interface TickerSeries {
+// 3. LSTM Forecast — Clean Glowing Past Wave -> Future Prediction Beam
+interface StockSeries {
   readonly sym: string;
-  readonly low: number;
-  readonly high: number;
-  readonly target: number;
+  readonly target: string;
+  readonly delta: string;
   readonly points: readonly number[];
   readonly forecast: readonly number[];
-  readonly rmse: string;
 }
 
-const TICKERS: readonly TickerSeries[] = [
+const STOCKS: readonly StockSeries[] = [
   {
     sym: 'AAPL',
-    low: 180,
-    high: 250,
-    target: 241,
-    points: [0.3, 0.36, 0.33, 0.43, 0.51, 0.47, 0.57, 0.62, 0.59, 0.68],
-    forecast: [0.72, 0.77, 0.81, 0.86],
-    rmse: '2.14',
-  },
-  {
-    sym: 'GOOGL',
-    low: 155,
-    high: 215,
-    target: 204,
-    points: [0.4, 0.37, 0.44, 0.49, 0.46, 0.55, 0.61, 0.58, 0.66, 0.7],
-    forecast: [0.73, 0.77, 0.8, 0.84],
-    rmse: '1.92',
-  },
-  {
-    sym: 'META',
-    low: 470,
-    high: 610,
-    target: 594,
-    points: [0.26, 0.35, 0.44, 0.4, 0.52, 0.6, 0.58, 0.67, 0.73, 0.71],
-    forecast: [0.75, 0.8, 0.84, 0.88],
-    rmse: '4.05',
+    target: '$241',
+    delta: '+11%',
+    points: [0.24, 0.34, 0.29, 0.44, 0.52, 0.46, 0.58, 0.65],
+    forecast: [0.71, 0.78, 0.85],
   },
   {
     sym: 'TSLA',
-    low: 200,
-    high: 290,
-    target: 271,
-    points: [0.56, 0.48, 0.4, 0.5, 0.62, 0.54, 0.47, 0.57, 0.63, 0.6],
-    forecast: [0.65, 0.71, 0.69, 0.77],
-    rmse: '5.18',
+    target: '$278',
+    delta: '+15%',
+    points: [0.54, 0.42, 0.34, 0.48, 0.6, 0.5, 0.56, 0.62],
+    forecast: [0.69, 0.74, 0.83],
+  },
+  {
+    sym: 'GOOGL',
+    target: '$206',
+    delta: '+9%',
+    points: [0.34, 0.38, 0.45, 0.42, 0.53, 0.59, 0.57, 0.66],
+    forecast: [0.71, 0.76, 0.82],
   },
 ];
 
-function tickerPillRect(idx: number): { x: number; y: number; w: number; h: number } {
-  return { x: 24 + idx * 80, y: 16, w: 72, h: 26 };
-}
+const STOCK_SWITCH_RECT = { x: 24, y: 18, w: 190, h: 42 };
 
 export const createLstmForecastSurface: DemoFactory = (): DemoSurface => {
   const { canvas, ctx } = createSurfaceCanvas();
   let lastTimeMs = 0;
-  let tickerIdx = 0;
-  let gatePulseUntil = -10;
+  let stockIdx = 0;
+  let wavePulseStart = -10;
   let coneGrowStart = -10;
 
   function draw(timeMs: number): void {
@@ -691,135 +697,116 @@ export const createLstmForecastSurface: DemoFactory = (): DemoSurface => {
       return;
     }
     const tSec = timeMs / 1000;
-    const series = TICKERS[tickerIdx] ?? TICKERS[0]!;
-    const gateHot = tSec < gatePulseUntil;
-    const coneFrac =
-      tSec - coneGrowStart >= 0 && tSec - coneGrowStart < 1.0 ? (tSec - coneGrowStart) / 1.0 : 1;
+    const stock = STOCKS[stockIdx] ?? STOCKS[0]!;
+    const coneAge = tSec - coneGrowStart;
+    const coneFrac = coneAge >= 0 && coneAge < 0.9 ? coneAge / 0.9 : 1;
+    const waveAge = tSec - wavePulseStart;
+    const waveActive = waveAge >= 0 && waveAge < 1.3;
 
+    // Lush deep violet backdrop
     const bg = ctx.createLinearGradient(0, 0, 0, DEMO_H);
-    bg.addColorStop(0, '#180c2e');
+    bg.addColorStop(0, '#190d30');
     bg.addColorStop(1, '#090512');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, DEMO_W, DEMO_H);
 
-    // Ticker pills
-    TICKERS.forEach((tk, idx) => {
-      const r = tickerPillRect(idx);
-      const active = idx === tickerIdx;
-      roundRect(ctx, r.x, r.y, r.w, r.h, 5);
-      ctx.fillStyle = active ? 'rgba(168, 85, 247, 0.38)' : 'rgba(255, 255, 255, 0.05)';
-      ctx.fill();
-      ctx.strokeStyle = active ? '#e879f9' : 'rgba(192, 132, 252, 0.28)';
-      ctx.lineWidth = active ? 1.5 : 1;
-      ctx.stroke();
-      ctx.fillStyle = active ? '#ffffff' : '#c4b5fd';
-      ctx.font = `700 11px ${MONO}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(tk.sym, r.x + r.w / 2, r.y + 17);
-    });
-
-    // Animated LSTM cell gate pills with visual fill bars (f_t, i_t, o_t)
-    const gates = ['f_t', 'i_t', 'o_t'];
-    gates.forEach((g, idx) => {
-      const gx = DEMO_W - 224 + idx * 68;
-      const val = 0.35 + 0.55 * (0.5 + 0.5 * Math.sin(tSec * (gateHot ? 9 : 2.1) + idx * 2.1));
-      roundRect(ctx, gx, 16, 60, 26, 5);
-      ctx.fillStyle = 'rgba(26, 13, 46, 0.9)';
-      ctx.fill();
-      roundRect(ctx, gx + 2, 18, 56 * val, 22, 3);
-      ctx.fillStyle = gateHot ? 'rgba(45, 212, 191, 0.36)' : 'rgba(168, 85, 247, 0.34)';
-      ctx.fill();
-      roundRect(ctx, gx, 16, 60, 26, 5);
-      ctx.strokeStyle = gateHot ? '#5eead4' : 'rgba(192, 132, 252, 0.42)';
-      ctx.stroke();
-      ctx.fillStyle = '#f3e8ff';
-      ctx.font = `600 10px ${MONO}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(`${g} ${val.toFixed(1)}`, gx + 30, 33);
-    });
-
-    // Main Chart Viewport
-    const cx = 24;
-    const cy = 56;
-    const cw = DEMO_W - 48;
-    const ch = 236;
-    roundRect(ctx, cx, cy, cw, ch, 8);
-    ctx.fillStyle = 'rgba(11, 5, 22, 0.92)';
+    // Top-left Stock Badge (big, clean, clickable)
+    roundRect(
+      ctx,
+      STOCK_SWITCH_RECT.x,
+      STOCK_SWITCH_RECT.y,
+      STOCK_SWITCH_RECT.w,
+      STOCK_SWITCH_RECT.h,
+      10,
+    );
+    ctx.fillStyle = 'rgba(168, 85, 247, 0.2)';
     ctx.fill();
-    ctx.strokeStyle = 'rgba(192, 132, 252, 0.28)';
+    ctx.strokeStyle = 'rgba(216, 180, 254, 0.45)';
+    ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    const plotL = cx + 52;
-    const plotR = cx + cw - 20;
-    const plotT = cy + 20;
-    const plotB = cy + ch - 30;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 20px ${SANS}`;
+    ctx.fillText(stock.sym, STOCK_SWITCH_RECT.x + 16, STOCK_SWITCH_RECT.y + 22);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#5eead4';
+    ctx.font = `700 15px ${MONO}`;
+    ctx.fillText(
+      stock.delta,
+      STOCK_SWITCH_RECT.x + STOCK_SWITCH_RECT.w - 14,
+      STOCK_SWITCH_RECT.y + 22,
+    );
+
+    // Top-right Predicted Target Pill
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#c4b5fd';
+    ctx.font = `600 13px ${MONO}`;
+    ctx.fillText('30-DAY FORECAST', DEMO_W - 26, 30);
+    ctx.fillStyle = '#5eead4';
+    ctx.font = `700 22px ${SANS}`;
+    ctx.fillText(`${stock.target} ↑`, DEMO_W - 26, 54);
+
+    // Wide open chart area
+    const plotL = 28;
+    const plotR = DEMO_W - 28;
+    const plotT = 82;
+    const plotB = 278;
     const plotW = plotR - plotL;
     const plotH = plotB - plotT;
 
-    // Horizontal price gridlines + $ labels
-    for (let row = 0; row <= 3; row += 1) {
-      const f = row / 3;
-      const gy = plotB - f * plotH;
-      const price = Math.round(series.low + f * (series.high - series.low));
-      ctx.strokeStyle = 'rgba(192, 132, 252, 0.1)';
-      ctx.lineWidth = 1;
+    // 2 whisper-quiet horizontal guide lines
+    ctx.strokeStyle = 'rgba(216, 180, 254, 0.09)';
+    ctx.lineWidth = 1;
+    for (const frac of [0.33, 0.67]) {
+      const y = plotB - plotH * frac;
       ctx.beginPath();
-      ctx.moveTo(plotL, gy);
-      ctx.lineTo(plotR, gy);
+      ctx.moveTo(plotL, y);
+      ctx.lineTo(plotR, y);
       ctx.stroke();
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = `500 9.5px ${MONO}`;
-      ctx.fillText(`$${price}`, plotL - 8, gy + 3);
     }
 
-    const histCount = series.points.length;
-    const foreCount = series.forecast.length;
-    // Allocate 68% width to history, 32% width to 30-day forecast cone!
-    const histEndX = plotL + plotW * 0.68;
-    const toHistX = (i: number): number => plotL + (i / (histCount - 1)) * (histEndX - plotL);
-    const toForeX = (k: number): number =>
-      histEndX + ((k + 1) / foreCount) * (plotR - histEndX) * coneFrac;
+    const histCount = stock.points.length;
+    const foreCount = stock.forecast.length;
+    const nowX = plotL + plotW * 0.62;
+    const toHistX = (i: number): number => plotL + (i / (histCount - 1)) * (nowX - plotL);
+    const toForeX = (k: number): number => nowX + ((k + 1) / foreCount) * (plotR - nowX) * coneFrac;
     const toY = (v: number): number => plotB - v * plotH;
 
-    // Vertical NOW separator line
-    ctx.strokeStyle = 'rgba(94, 234, 212, 0.34)';
-    ctx.setLineDash([4, 4]);
+    // Vertical glowing TODAY divider
+    ctx.strokeStyle = 'rgba(94, 234, 212, 0.42)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([6, 6]);
     ctx.beginPath();
-    ctx.moveTo(histEndX, plotT);
-    ctx.lineTo(histEndX, plotB);
+    ctx.moveTo(nowX, plotT);
+    ctx.lineTo(nowX, plotB);
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // X-axis labels
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#94a3b8';
-    ctx.font = `500 9px ${MONO}`;
-    ctx.fillText('-90d', plotL + 10, plotB + 17);
-    ctx.fillText('-45d', (plotL + histEndX) / 2, plotB + 17);
-    ctx.fillStyle = '#5eead4';
-    ctx.fillText('NOW', histEndX, plotB + 17);
-    ctx.fillText('+30d', plotR - 14, plotB + 17);
-
-    // Gradient area fill under historical line
+    // Soft area gradient under historical curve
     const areaGrad = ctx.createLinearGradient(0, plotT, 0, plotB);
-    areaGrad.addColorStop(0, 'rgba(192, 132, 252, 0.28)');
-    areaGrad.addColorStop(1, 'rgba(192, 132, 252, 0.01)');
+    areaGrad.addColorStop(0, 'rgba(192, 132, 252, 0.34)');
+    areaGrad.addColorStop(1, 'rgba(192, 132, 252, 0)');
     ctx.beginPath();
     ctx.moveTo(toHistX(0), plotB);
-    series.points.forEach((v, i) => {
+    stock.points.forEach((v, i) => {
       ctx.lineTo(toHistX(i), toY(v));
     });
-    ctx.lineTo(histEndX, plotB);
+    ctx.lineTo(nowX, plotB);
     ctx.closePath();
     ctx.fillStyle = areaGrad;
     ctx.fill();
 
-    // Historical price line + nodes
+    // Thick luminous violet historical price curve
     ctx.strokeStyle = '#c084fc';
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 4;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     ctx.beginPath();
-    series.points.forEach((v, i) => {
+    stock.points.forEach((v, i) => {
       const px = toHistX(i);
       const py = toY(v);
       if (i === 0) {
@@ -830,23 +817,38 @@ export const createLstmForecastSurface: DemoFactory = (): DemoSurface => {
     });
     ctx.stroke();
 
-    series.points.forEach((v, i) => {
-      ctx.fillStyle = i === histCount - 1 ? '#ffffff' : '#d8b4fe';
-      ctx.beginPath();
-      ctx.arc(toHistX(i), toY(v), i === histCount - 1 ? 4 : 2.4, 0, Math.PI * 2);
-      ctx.fill();
-    });
+    // Traveling memory wave pulse along past curve
+    const pulsePos = waveActive
+      ? (waveAge / 1.3) * (histCount - 1)
+      : ((tSec * 0.45) % 1) * (histCount - 1);
+    const segIdx = Math.min(histCount - 2, Math.floor(pulsePos));
+    const segU = pulsePos - segIdx;
+    const pA = stock.points[segIdx] ?? 0.5;
+    const pB = stock.points[segIdx + 1] ?? 0.5;
+    const pulseX = toHistX(segIdx) + (toHistX(segIdx + 1) - toHistX(segIdx)) * segU;
+    const pulseY = toY(pA + (pB - pA) * segU);
+    const pGlow = ctx.createRadialGradient(pulseX, pulseY, 2, pulseX, pulseY, waveActive ? 22 : 13);
+    pGlow.addColorStop(0, '#ffffff');
+    pGlow.addColorStop(0.45, '#e879f9');
+    pGlow.addColorStop(1, 'rgba(232, 121, 249, 0)');
+    ctx.fillStyle = pGlow;
+    ctx.beginPath();
+    ctx.arc(pulseX, pulseY, waveActive ? 22 : 13, 0, Math.PI * 2);
+    ctx.fill();
 
-    // Forecast confidence cone + dashed median projection
-    const lastHistV = series.points[histCount - 1] ?? 0.6;
-    const fPts = series.forecast.map((v, k) => ({
+    // Luminous Teal Future Forecast Cone
+    const lastV = stock.points[histCount - 1] ?? 0.6;
+    const fPts = stock.forecast.map((v, k) => ({
       x: toForeX(k),
       y: toY(v),
-      spread: (k + 1) * 10 * coneFrac,
+      spread: (k + 1) * 16 * coneFrac,
     }));
 
+    const coneGrad = ctx.createLinearGradient(nowX, 0, plotR, 0);
+    coneGrad.addColorStop(0, 'rgba(45, 212, 191, 0.32)');
+    coneGrad.addColorStop(1, 'rgba(45, 212, 191, 0.08)');
     ctx.beginPath();
-    ctx.moveTo(histEndX, toY(lastHistV));
+    ctx.moveTo(nowX, toY(lastV));
     for (const pt of fPts) {
       ctx.lineTo(pt.x, pt.y - pt.spread);
     }
@@ -855,48 +857,68 @@ export const createLstmForecastSurface: DemoFactory = (): DemoSurface => {
       ctx.lineTo(pt.x, pt.y + pt.spread);
     }
     ctx.closePath();
-    ctx.fillStyle = 'rgba(45, 212, 191, 0.22)';
+    ctx.fillStyle = coneGrad;
     ctx.fill();
 
+    // Dashed bright teal prediction center line
     ctx.strokeStyle = '#5eead4';
-    ctx.lineWidth = 2.4;
-    ctx.setLineDash([5, 4]);
+    ctx.lineWidth = 3.6;
+    ctx.setLineDash([8, 6]);
     ctx.beginPath();
-    ctx.moveTo(histEndX, toY(lastHistV));
+    ctx.moveTo(nowX, toY(lastV));
     for (const pt of fPts) {
       ctx.lineTo(pt.x, pt.y);
     }
     ctx.stroke();
     ctx.setLineDash([]);
 
-    // Target price callout pill at forecast tip
+    // TODAY beacon orb
+    const nowY = toY(lastV);
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(nowX, nowY, 6.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = '#5eead4';
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+
+    // Future endpoint glowing dot
     const tip = fPts[fPts.length - 1];
     if (tip) {
-      roundRect(ctx, tip.x - 54, Math.max(plotT + 2, tip.y - 26), 54, 18, 4);
-      ctx.fillStyle = 'rgba(20, 184, 166, 0.92)';
+      const tipGlow = ctx.createRadialGradient(tip.x, tip.y, 2, tip.x, tip.y, 18);
+      tipGlow.addColorStop(0, '#5eead4');
+      tipGlow.addColorStop(1, 'rgba(94, 234, 212, 0)');
+      ctx.fillStyle = tipGlow;
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, 18, 0, Math.PI * 2);
       ctx.fill();
-      ctx.fillStyle = '#041214';
-      ctx.font = `700 9.5px ${MONO}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(`$${series.target} ↑`, tip.x - 27, Math.max(plotT + 14, tip.y - 14));
+
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, 5.5, 0, Math.PI * 2);
+      ctx.fill();
     }
 
-    // Bottom readout
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#e9d5ff';
-    ctx.font = `600 10.5px ${MONO}`;
-    ctx.fillText(`${series.sym} · 2-LAYER LSTM · RMSE ${series.rmse}`, 24, 315);
-    ctx.textAlign = 'right';
+    // Clean simple bottom labels
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = `700 15px ${MONO}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#d8b4fe';
+    ctx.fillText('PAST', (plotL + nowX) / 2, 312);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText('TODAY', nowX, 312);
+
     ctx.fillStyle = '#5eead4';
-    ctx.fillText('CLICK TICKER TO SWITCH', DEMO_W - 24, 315);
+    ctx.fillText('FUTURE', (nowX + plotR) / 2, 312);
   }
 
   function triggerMove(moveIndex: number): void {
     const tSec = lastTimeMs / 1000;
     if (moveIndex === 0) {
-      gatePulseUntil = tSec + 1.8;
+      wavePulseStart = tSec;
     } else {
-      tickerIdx = (tickerIdx + 1) % TICKERS.length;
+      stockIdx = (stockIdx + 1) % STOCKS.length;
       coneGrowStart = tSec;
     }
     draw(lastTimeMs);
@@ -912,12 +934,9 @@ export const createLstmForecastSurface: DemoFactory = (): DemoSurface => {
       if (kind !== 'click') {
         return;
       }
-      TICKERS.forEach((_, idx) => {
-        if (inRect(x, y, tickerPillRect(idx))) {
-          tickerIdx = idx;
-          coneGrowStart = lastTimeMs / 1000;
-        }
-      });
+      if (inRect(x, y, STOCK_SWITCH_RECT) || y > 60) {
+        triggerMove(1);
+      }
     },
     dispose(): void {
       /* nothing to release */

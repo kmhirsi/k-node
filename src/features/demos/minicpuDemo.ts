@@ -5,102 +5,42 @@ import {
   type DemoSurface,
   MONO,
   type PointerKind,
+  SANS,
   createSurfaceCanvas,
-  inRect,
   roundRect,
 } from './surface';
 
-interface Instr {
-  readonly op: string;
-  readonly dst: number;
-  readonly src: string;
-  readonly apply: (regs: number[], ram: number[]) => number;
+interface CpuStep {
+  readonly label: string;
+  readonly eq: string;
+  readonly result: string;
+  readonly memIdx: number;
+  readonly memVal: number;
 }
 
-const PROGRAM: readonly Instr[] = [
-  {
-    op: 'MOV R0, #0x04',
-    dst: 0,
-    src: 'IMM',
-    apply: (r) => {
-      r[0] = 4;
-      return 0;
-    },
-  },
-  {
-    op: 'MOV R1, #0x0A',
-    dst: 1,
-    src: 'IMM',
-    apply: (r) => {
-      r[1] = 10;
-      return 1;
-    },
-  },
-  {
-    op: 'ADD R2, R0, R1',
-    dst: 2,
-    src: 'ALU',
-    apply: (r) => {
-      r[2] = ((r[0] ?? 0) + (r[1] ?? 0)) & 0xff;
-      return 2;
-    },
-  },
-  {
-    op: 'SHL R3, R2, #1',
-    dst: 3,
-    src: 'ALU',
-    apply: (r) => {
-      r[3] = ((r[2] ?? 0) << 1) & 0xff;
-      return 3;
-    },
-  },
-  {
-    op: 'STR R3, [0x02]',
-    dst: 3,
-    src: 'RAM',
-    apply: (r, m) => {
-      m[2] = r[3] ?? 0;
-      return 2;
-    },
-  },
-  {
-    op: 'ADD R0, R0, #1',
-    dst: 0,
-    src: 'ALU',
-    apply: (r) => {
-      r[0] = ((r[0] ?? 0) + 1) & 0xff;
-      return 0;
-    },
-  },
-  { op: 'JMP 0x08', dst: 0, src: 'PC', apply: () => 0 },
+const STEPS: readonly CpuStep[] = [
+  { label: 'LOAD 4', eq: 'A = 4', result: '4', memIdx: 0, memVal: 4 },
+  { label: 'ADD 10', eq: '4 + 10', result: '= 14', memIdx: 2, memVal: 14 },
+  { label: 'DOUBLE', eq: '14 × 2', result: '= 28', memIdx: 3, memVal: 28 },
 ];
-
-const IMEM_RECT = { x: 14, y: 18, w: 186, h: 276 };
-const CPU_RECT = { x: 244, y: 18, w: 196, h: 276 };
-const RAM_RECT = { x: 486, y: 18, w: 184, h: 276 };
 
 export const createMinicpuSurface: DemoFactory = (): DemoSurface => {
   const { canvas, ctx } = createSurfaceCanvas();
   let lastTimeMs = 0;
-  let pc = 2;
-  let cycle = 7;
+  let stepIdx = 1;
   let stepAccum = 0;
-  let pulsePhase = 0;
+  let pulsePhase = 0.4;
   let turboUntil = -10;
-  let lastWriteRam = 2;
-  const regs = [4, 10, 14, 28];
-  const ram = [0x12, 0x00, 0x1c, 0x40, 0x08, 0xff, 0x24, 0x05, 0x3a, 0x11, 0x00, 0x7c];
+  let litMem = 2;
+  const memory = [4, 10, 14, 28];
 
-  function stepCycle(): void {
-    const instr = PROGRAM[pc % PROGRAM.length];
-    if (instr) {
-      const idx = instr.apply(regs, ram);
-      if (instr.src === 'RAM') {
-        lastWriteRam = idx;
-      }
+  function advance(): void {
+    stepIdx = (stepIdx + 1) % STEPS.length;
+    const st = STEPS[stepIdx];
+    if (st) {
+      memory[st.memIdx] = st.memVal;
+      litMem = st.memIdx;
     }
-    pc = (pc + 1) % PROGRAM.length;
-    cycle += 1;
     pulsePhase = 0;
   }
 
@@ -111,208 +51,169 @@ export const createMinicpuSurface: DemoFactory = (): DemoSurface => {
     const tSec = timeMs / 1000;
     const turbo = tSec < turboUntil;
 
-    stepAccum += dt * (turbo ? 4.2 : 0.92);
-    pulsePhase = Math.min(1, pulsePhase + dt * (turbo ? 4.5 : 1.3));
+    stepAccum += dt * (turbo ? 2.8 : 0.65);
+    pulsePhase = Math.min(1, pulsePhase + dt * (turbo ? 3.2 : 0.85));
     if (stepAccum >= 1) {
       stepAccum = 0;
-      stepCycle();
+      advance();
     }
 
     if (!ctx) {
       return;
     }
 
+    const activeStep = STEPS[stepIdx] ?? STEPS[0]!;
+
     const bg = ctx.createLinearGradient(0, 0, DEMO_W, DEMO_H);
-    bg.addColorStop(0, '#1a0c05');
+    bg.addColorStop(0, '#1c0d05');
     bg.addColorStop(1, '#0b0503');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, DEMO_W, DEMO_H);
 
-    // Labeled Interconnect Buses (IMEM -> CPU -> RAM)
-    const drawBus = (x1: number, x2: number, y: number, label: string, phase: number): void => {
-      ctx.strokeStyle = turbo ? '#fbbf24' : 'rgba(251, 146, 60, 0.55)';
-      ctx.lineWidth = 4;
+    // Center chip warm aura
+    const chipCx = 342;
+    const chipCy = 176;
+    const aura = ctx.createRadialGradient(chipCx, chipCy, 24, chipCx, chipCy, 190);
+    aura.addColorStop(0, turbo ? 'rgba(251, 191, 36, 0.28)' : 'rgba(234, 88, 12, 0.22)');
+    aura.addColorStop(1, 'rgba(11, 5, 3, 0)');
+    ctx.fillStyle = aura;
+    ctx.fillRect(0, 0, DEMO_W, DEMO_H);
+
+    // Top clean 3-column headers
+    ctx.textBaseline = 'alphabetic';
+    ctx.font = `700 15px ${MONO}`;
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#fed7aa';
+    ctx.fillText('1. CODE', 96, 36);
+    ctx.fillStyle = turbo ? '#fde047' : '#fbbf24';
+    ctx.fillText(turbo ? '2. CPU · TURBO' : '2. CPU CHIP', chipCx, 36);
+    ctx.fillStyle = '#5eead4';
+    ctx.fillText('3. MEMORY', 586, 36);
+
+    // Wide illuminated copper buses: CODE -> CPU -> MEMORY
+    const drawPipe = (x1: number, x2: number, y: number, orbFrac: number, color: string): void => {
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.35)';
+      ctx.lineWidth = 6;
+      ctx.lineCap = 'round';
       ctx.beginPath();
       ctx.moveTo(x1, y);
       ctx.lineTo(x2, y);
       ctx.stroke();
 
-      // Arrow head pointing right
-      ctx.fillStyle = turbo ? '#fde047' : '#fb923c';
+      // Traveling signal orb
+      const ox = x1 + (x2 - x1) * orbFrac;
+      const g = ctx.createRadialGradient(ox, y, 2, ox, y, 13);
+      g.addColorStop(0, '#ffffff');
+      g.addColorStop(0.45, color);
+      g.addColorStop(1, 'rgba(251, 191, 36, 0)');
+      ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.moveTo(x2 - 1, y);
-      ctx.lineTo(x2 - 8, y - 4.5);
-      ctx.lineTo(x2 - 8, y + 4.5);
-      ctx.closePath();
+      ctx.arc(ox, y, 13, 0, Math.PI * 2);
       ctx.fill();
-
-      // Traveling signal pulse
-      const px = x1 + (x2 - x1 - 6) * phase;
-      ctx.fillStyle = '#ffffff';
-      ctx.beginPath();
-      ctx.arc(px, y, 3.6, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#fdba74';
-      ctx.font = `700 8px ${MONO}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(label, (x1 + x2) / 2, y - 9);
     };
 
-    drawBus(IMEM_RECT.x + IMEM_RECT.w, CPU_RECT.x, 108, 'IR', pulsePhase);
-    drawBus(IMEM_RECT.x + IMEM_RECT.w, CPU_RECT.x, 196, 'PC', (pulsePhase + 0.5) % 1);
-    drawBus(CPU_RECT.x + CPU_RECT.w, RAM_RECT.x, 108, 'ADDR', (pulsePhase + 0.25) % 1);
-    drawBus(CPU_RECT.x + CPU_RECT.w, RAM_RECT.x, 196, 'DATA', (pulsePhase + 0.75) % 1);
+    const inPhase = Math.min(1, pulsePhase * 2);
+    const outPhase = Math.max(0, Math.min(1, (pulsePhase - 0.5) * 2));
+    drawPipe(172, 232, chipCy, inPhase, '#fbbf24');
+    drawPipe(452, 506, chipCy, outPhase, '#5eead4');
 
-    // 1. InstructionMemory (7 evenly spaced rows)
-    roundRect(ctx, IMEM_RECT.x, IMEM_RECT.y, IMEM_RECT.w, IMEM_RECT.h, 8);
-    ctx.fillStyle = 'rgba(22, 12, 7, 0.96)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(251, 146, 60, 0.44)';
-    ctx.lineWidth = 1.3;
-    ctx.stroke();
+    // Left: 3 Big Clear Instruction Pills
+    STEPS.forEach((st, idx) => {
+      const active = idx === stepIdx;
+      const rx = 24;
+      const ry = 68 + idx * 78;
+      const rw = 148;
+      const rh = 60;
 
-    ctx.fillStyle = '#fdba74';
-    ctx.font = `700 10.5px ${MONO}`;
-    ctx.textAlign = 'left';
-    ctx.fillText('InstructionMemory', IMEM_RECT.x + 12, IMEM_RECT.y + 21);
-
-    PROGRAM.forEach((inst, idx) => {
-      const y = IMEM_RECT.y + 34 + idx * 33;
-      const active = idx === pc;
-      roundRect(ctx, IMEM_RECT.x + 10, y, IMEM_RECT.w - 20, 26, 4);
-      ctx.fillStyle = active ? 'rgba(234, 88, 12, 0.4)' : 'rgba(255, 255, 255, 0.035)';
+      roundRect(ctx, rx, ry, rw, rh, 11);
+      ctx.fillStyle = active ? 'rgba(234, 88, 12, 0.32)' : 'rgba(26, 13, 7, 0.9)';
       ctx.fill();
-      ctx.strokeStyle = active ? '#fbbf24' : 'rgba(251, 146, 60, 0.16)';
-      ctx.lineWidth = active ? 1.5 : 1;
+      ctx.strokeStyle = active ? '#fbbf24' : 'rgba(251, 146, 60, 0.28)';
+      ctx.lineWidth = active ? 2.4 : 1.3;
       ctx.stroke();
 
-      ctx.fillStyle = active ? '#fef3c7' : '#d6d3d1';
-      ctx.font = `${active ? 700 : 500} 10px ${MONO}`;
-      ctx.fillText(
-        `${active ? '▸' : ' '} ${String(idx * 4).padStart(2, '0')} ${inst.op}`,
-        IMEM_RECT.x + 14,
-        y + 16.5,
-      );
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = active ? '#ffffff' : '#d6d3d1';
+      ctx.font = `700 16px ${SANS}`;
+      ctx.fillText(st.label, rx + rw / 2, ry + rh / 2 + 1);
     });
 
-    // 2. SISDProcessor (Pipeline Stage Ribbon + ALU + Registers)
-    roundRect(ctx, CPU_RECT.x, CPU_RECT.y, CPU_RECT.w, CPU_RECT.h, 8);
-    ctx.fillStyle = 'rgba(28, 14, 7, 0.96)';
+    // Center Hero: Iconic Stylized Microchip with Metallic Gold Pins
+    const chipW = 204;
+    const chipH = 204;
+    const chipX = chipCx - chipW / 2;
+    const chipY = chipCy - chipH / 2;
+
+    // Gold pins along all 4 sides of the silicon chip
+    ctx.fillStyle = '#d99b38';
+    for (let p = 0; p < 6; p += 1) {
+      const off = 28 + p * 29;
+      ctx.fillRect(chipX + off - 4, chipY - 12, 8, 12);
+      ctx.fillRect(chipX + off - 4, chipY + chipH, 8, 12);
+      ctx.fillRect(chipX - 12, chipY + off - 4, 12, 8);
+      ctx.fillRect(chipX + chipW, chipY + off - 4, 12, 8);
+    }
+
+    // Chip outer package
+    roundRect(ctx, chipX, chipY, chipW, chipH, 16);
+    ctx.fillStyle = '#180c06';
     ctx.fill();
     ctx.strokeStyle = turbo ? '#fde047' : '#f97316';
-    ctx.lineWidth = 1.6;
+    ctx.lineWidth = 3;
     ctx.stroke();
 
-    ctx.fillStyle = '#ffedd5';
-    ctx.font = `700 10.5px ${MONO}`;
-    ctx.fillText('SISDProcessor', CPU_RECT.x + 12, CPU_RECT.y + 21);
-
-    // 4-step F-D-E-M phase indicator
-    const phaseIdx = Math.min(3, Math.floor(pulsePhase * 4));
-    const phaseNames = ['FET', 'DEC', 'ALU', 'MEM'];
-    phaseNames.forEach((pName, idx) => {
-      const px = CPU_RECT.x + 12 + idx * 44;
-      const lit = idx === phaseIdx;
-      roundRect(ctx, px, CPU_RECT.y + 32, 40, 20, 4);
-      ctx.fillStyle = lit ? '#f97316' : 'rgba(255,255,255,0.05)';
-      ctx.fill();
-      ctx.fillStyle = lit ? '#120804' : '#a8a29e';
-      ctx.font = `700 9px ${MONO}`;
-      ctx.textAlign = 'center';
-      ctx.fillText(pName, px + 20, CPU_RECT.y + 45.5);
-    });
-
-    // ALU execution unit
-    roundRect(ctx, CPU_RECT.x + 14, CPU_RECT.y + 62, CPU_RECT.w - 28, 62, 7);
-    ctx.fillStyle = turbo ? 'rgba(251, 191, 36, 0.22)' : 'rgba(234, 88, 12, 0.2)';
+    // Inner glowing silicon core window
+    roundRect(ctx, chipX + 18, chipY + 18, chipW - 36, chipH - 36, 10);
+    ctx.fillStyle = turbo ? 'rgba(251, 191, 36, 0.18)' : 'rgba(234, 88, 12, 0.14)';
     ctx.fill();
-    ctx.strokeStyle = '#fb923c';
+    ctx.strokeStyle = 'rgba(253, 186, 116, 0.42)';
+    ctx.lineWidth = 1.4;
     ctx.stroke();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#fbbf24';
-    ctx.font = `700 11px ${MONO}`;
-    ctx.fillText('ALU · EXECUTE', CPU_RECT.x + CPU_RECT.w / 2, CPU_RECT.y + 84);
-    const activeOp = PROGRAM[pc]?.op ?? 'NOP';
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `600 11px ${MONO}`;
-    ctx.fillText(activeOp, CPU_RECT.x + CPU_RECT.w / 2, CPU_RECT.y + 106);
 
-    // Registers R0–R3 (generous padding inside CPU box)
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#fdba74';
-    ctx.font = `600 9.5px ${MONO}`;
-    ctx.fillText('REGISTER FILE', CPU_RECT.x + 14, CPU_RECT.y + 144);
-    const activeDst = PROGRAM[pc]?.dst ?? -1;
-    regs.forEach((val, idx) => {
+    // Huge unmistakable live math equation right on the chip die!
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = '#fed7aa';
+    ctx.font = `700 14px ${MONO}`;
+    ctx.fillText('ALU', chipCx, chipCy - 48);
+
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `700 32px ${SANS}`;
+    ctx.fillText(activeStep.eq, chipCx, chipCy - 2);
+
+    ctx.fillStyle = '#fde047';
+    ctx.font = `700 26px ${SANS}`;
+    ctx.fillText(activeStep.result, chipCx, chipCy + 42);
+
+    // Right: 2x2 Grid of 4 Large Glowing Memory Cubes (clean decimal numbers!)
+    memory.forEach((val, idx) => {
       const col = idx % 2;
       const row = Math.floor(idx / 2);
-      const rx = CPU_RECT.x + 12 + col * 88;
-      const ry = CPU_RECT.y + 154 + row * 56;
-      const hot = idx === activeDst;
-      roundRect(ctx, rx, ry, 84, 46, 5);
-      ctx.fillStyle = hot ? 'rgba(251, 146, 60, 0.28)' : 'rgba(255, 255, 255, 0.045)';
+      const bx = 510 + col * 80;
+      const by = 96 + row * 84;
+      const hot = idx === litMem;
+
+      roundRect(ctx, bx, by, 70, 72, 12);
+      ctx.fillStyle = hot ? 'rgba(45, 212, 191, 0.24)' : 'rgba(24, 13, 8, 0.92)';
       ctx.fill();
-      ctx.strokeStyle = hot ? '#fbbf24' : 'rgba(251, 146, 60, 0.28)';
+      ctx.strokeStyle = hot ? '#5eead4' : 'rgba(251, 146, 60, 0.34)';
+      ctx.lineWidth = hot ? 2.4 : 1.4;
       ctx.stroke();
-      ctx.fillStyle = '#fdba74';
-      ctx.font = `600 9.5px ${MONO}`;
-      ctx.fillText(`R${idx}`, rx + 8, ry + 16);
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `700 14px ${MONO}`;
-      ctx.fillText(`0x${val.toString(16).toUpperCase().padStart(2, '0')}`, rx + 8, ry + 36);
+
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = hot ? '#ffffff' : '#fed7aa';
+      ctx.font = `700 24px ${SANS}`;
+      ctx.fillText(String(val), bx + 35, by + 37);
     });
-
-    // 3. WorkingMemory (4x3 grid neatly centered inside RAM box)
-    roundRect(ctx, RAM_RECT.x, RAM_RECT.y, RAM_RECT.w, RAM_RECT.h, 8);
-    ctx.fillStyle = 'rgba(22, 12, 7, 0.96)';
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(251, 146, 60, 0.44)';
-    ctx.lineWidth = 1.3;
-    ctx.stroke();
-
-    ctx.fillStyle = '#fdba74';
-    ctx.font = `700 10.5px ${MONO}`;
-    ctx.fillText('WorkingMemory', RAM_RECT.x + 12, RAM_RECT.y + 21);
-
-    ram.forEach((byte, idx) => {
-      const col = idx % 3;
-      const row = Math.floor(idx / 3);
-      const cx = RAM_RECT.x + 12 + col * 56;
-      const cy = RAM_RECT.y + 36 + row * 56;
-      const hot = idx === lastWriteRam;
-      roundRect(ctx, cx, cy, 50, 46, 5);
-      ctx.fillStyle = hot ? 'rgba(45, 212, 191, 0.22)' : 'rgba(255, 255, 255, 0.04)';
-      ctx.fill();
-      ctx.strokeStyle = hot ? '#2dd4bf' : 'rgba(251, 146, 60, 0.22)';
-      ctx.stroke();
-      ctx.fillStyle = '#a8a29e';
-      ctx.font = `500 8.5px ${MONO}`;
-      ctx.fillText(`0x${idx.toString(16).padStart(2, '0')}`, cx + 6, cy + 15);
-      ctx.fillStyle = hot ? '#5eead4' : '#ffedd5';
-      ctx.font = `700 12.5px ${MONO}`;
-      ctx.fillText(byte.toString(16).toUpperCase().padStart(2, '0'), cx + 6, cy + 35);
-    });
-
-    // Bottom clock bar
-    ctx.fillStyle = 'rgba(254, 215, 170, 0.85)';
-    ctx.font = `600 10px ${MONO}`;
-    ctx.textAlign = 'left';
-    ctx.fillText(
-      `CLK CYCLE #${String(cycle).padStart(3, '0')} · PC=0x${(pc * 4).toString(16).padStart(2, '0')}`,
-      16,
-      DEMO_H - 12,
-    );
-    ctx.textAlign = 'right';
-    ctx.fillStyle = turbo ? '#fde047' : '#fdba74';
-    ctx.fillText(turbo ? 'TURBO CLOCK ACTIVE' : 'CLICK CHIP TO STEP', DEMO_W - 16, DEMO_H - 12);
   }
 
   function triggerMove(moveIndex: number): void {
     if (moveIndex === 0) {
-      stepCycle();
+      advance();
     } else {
-      turboUntil = lastTimeMs / 1000 + 2.1;
+      turboUntil = lastTimeMs / 1000 + 2.2;
     }
     draw(lastTimeMs);
   }
@@ -323,12 +224,9 @@ export const createMinicpuSurface: DemoFactory = (): DemoSurface => {
     canvas,
     update: draw,
     triggerMove,
-    pointer(x: number, y: number, kind: PointerKind): void {
-      if (
-        kind === 'click' &&
-        (inRect(x, y, CPU_RECT) || inRect(x, y, IMEM_RECT) || inRect(x, y, RAM_RECT))
-      ) {
-        stepCycle();
+    pointer(_x: number, _y: number, kind: PointerKind): void {
+      if (kind === 'click') {
+        advance();
       }
     },
     dispose(): void {

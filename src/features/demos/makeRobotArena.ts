@@ -1490,43 +1490,43 @@ export const createMakeRobotSurface: DemoFactory = (): DemoSurface => {
 
     const mapPct = Math.min(100, Math.round((lidarHits.size / TOTAL_WALL_CELLS) * 100));
     ctx.fillStyle = '#fdba74';
-    ctx.font = `600 9.5px ${MONO}`;
+    ctx.font = `700 11px ${MONO}`;
     ctx.textAlign = 'left';
-    ctx.fillText('SLAM MAP', CAM_X + 10, TELEM_Y + 16);
+    ctx.fillText('MAP', CAM_X + 10, TELEM_Y + 17);
     ctx.fillStyle = '#ffedd5';
     ctx.textAlign = 'right';
-    ctx.fillText(`${mapPct}%`, CAM_X + CAM_W - 10, TELEM_Y + 16);
+    ctx.fillText(`${mapPct}%`, CAM_X + CAM_W - 10, TELEM_Y + 17);
 
     // Coverage progress bar
     const barX = CAM_X + 10;
-    const barY = TELEM_Y + 21;
+    const barY = TELEM_Y + 23;
     const barW = CAM_W - 20;
     ctx.fillStyle = 'rgba(251, 146, 60, 0.16)';
-    drawRoundedRect(ctx, barX, barY, barW, 5.5, 2.75);
+    drawRoundedRect(ctx, barX, barY, barW, 6, 3);
     ctx.fill();
     ctx.fillStyle = '#f97316';
-    drawRoundedRect(ctx, barX, barY, Math.max(4, (barW * mapPct) / 100), 5.5, 2.75);
+    drawRoundedRect(ctx, barX, barY, Math.max(4, (barW * mapPct) / 100), 6, 3);
     ctx.fill();
 
     // Hopper capacity (X/10) + Return-to-base indicator
     ctx.fillStyle = '#a8a29e';
-    ctx.font = `600 9.5px ${MONO}`;
+    ctx.font = `700 10.5px ${MONO}`;
     ctx.textAlign = 'left';
-    ctx.fillText(returningToBase ? 'TO BASE' : 'HOPPER', CAM_X + 10, TELEM_Y + 43);
+    ctx.fillText(returningToBase ? 'TO BASE' : 'BRICKS', CAM_X + 10, TELEM_Y + 45);
     ctx.fillStyle = returningToBase ? '#fb923c' : '#fed7aa';
     ctx.textAlign = 'right';
-    ctx.fillText(`${carrying}/${MAX_CARRY}`, CAM_X + CAM_W - 10, TELEM_Y + 43);
+    ctx.fillText(`${carrying}/${MAX_CARRY}`, CAM_X + CAM_W - 10, TELEM_Y + 45);
 
     // Base unloading score
     ctx.fillStyle = '#a8a29e';
     ctx.textAlign = 'left';
-    ctx.fillText('SCORE', CAM_X + 10, TELEM_Y + 62);
+    ctx.fillText('SCORE', CAM_X + 10, TELEM_Y + 63);
     ctx.fillStyle = '#4ade80';
-    ctx.font = `700 13px ${MONO}`;
+    ctx.font = `700 13.5px ${MONO}`;
     ctx.textAlign = 'right';
-    ctx.fillText(`${score} PTS`, CAM_X + CAM_W - 10, TELEM_Y + 63);
+    ctx.fillText(`${score} PTS`, CAM_X + CAM_W - 10, TELEM_Y + 64);
 
-    // Bottom status bar
+    // Clean bottom status bar
     ctx.strokeStyle = 'rgba(251, 146, 60, 0.22)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
@@ -1535,9 +1535,9 @@ export const createMakeRobotSurface: DemoFactory = (): DemoSurface => {
     ctx.stroke();
 
     ctx.fillStyle = '#fb923c';
-    ctx.font = `600 11px ${MONO}`;
+    ctx.font = `700 12px ${MONO}`;
     ctx.textAlign = 'left';
-    ctx.fillText('360° LIDAR SLAM · CLICK ARENA TO DROP BRICK', 14, FOOTER_Y + 15);
+    ctx.fillText('AUTONOMOUS LIDAR + VISION', 14, FOOTER_Y + 15);
 
     ctx.fillStyle = '#fed7aa';
     ctx.textAlign = 'right';

@@ -12,7 +12,7 @@ import {
 } from './surface';
 
 type DelamainMode = 'plan' | 'swarm';
-type TaskStatus = 'waiting' | 'coding' | 'checking' | 'done';
+type TaskStatus = 'waiting' | 'working' | 'done';
 
 interface PlanStop {
   readonly label: string;
@@ -30,8 +30,7 @@ interface SwarmTaskDef {
   readonly w: number;
   readonly h: number;
   readonly deps: readonly number[];
-  readonly coderIdx: 0 | 1;
-  readonly checkerIdx: 2 | 3;
+  readonly botIdx: 0 | 1 | 2;
   readonly duration: number;
 }
 
@@ -41,7 +40,7 @@ interface SwarmTaskState {
   doneAt: number;
 }
 
-interface SwarmPersona {
+interface BotAvatar {
   readonly name: string;
   readonly color: string;
   readonly accent: string;
@@ -58,66 +57,46 @@ interface SwarmPersona {
   trail: Array<{ x: number; y: number }>;
 }
 
-const PAD = 24;
-const TAB_PLAN = { x: PAD, y: 14, w: 122, h: 30 } as const;
-const TAB_SWARM = { x: PAD + 132, y: 14, w: 134, h: 30 } as const;
-
 const PLAN_STOPS: readonly PlanStop[] = [
-  { label: 'Idea', sub: 'Build k-node.ch', x: 34, y: 132, w: 122, h: 86 },
-  { label: 'Style', sub: '3D Foil Cards', x: 198, y: 80, w: 128, h: 68 },
-  { label: 'Sections', sub: 'Hub · Deck · CV', x: 198, y: 184, w: 128, h: 68 },
-  { label: 'Plan Ready', sub: '4 Site Tasks', x: 368, y: 122, w: 132, h: 96 },
-  { label: 'Launch', sub: 'Start Swarm', x: 542, y: 132, w: 112, h: 78 },
+  { label: 'IDEA', sub: 'New App', x: 36, y: 126, w: 170, h: 108 },
+  { label: 'PLAN', sub: 'Split Tasks', x: 257, y: 126, w: 170, h: 108 },
+  { label: 'BUILD', sub: 'Start Bots', x: 478, y: 126, w: 170, h: 108 },
 ];
 
 const SWARM_TASKS: readonly SwarmTaskDef[] = [
   {
-    label: 'Server Hub',
-    x: 36,
-    y: 84,
-    w: 158,
-    h: 74,
+    label: 'Build App',
+    x: 28,
+    y: 78,
+    w: 184,
+    h: 58,
     deps: [],
-    coderIdx: 0,
-    checkerIdx: 2,
+    botIdx: 0,
     duration: 1.5,
   },
   {
-    label: '3D Cards',
-    x: 36,
-    y: 190,
-    w: 158,
-    h: 74,
+    label: 'Run Tests',
+    x: 28,
+    y: 192,
+    w: 184,
+    h: 58,
     deps: [],
-    coderIdx: 1,
-    checkerIdx: 3,
-    duration: 1.8,
-  },
-  {
-    label: 'Live Demos',
-    x: 252,
-    y: 84,
-    w: 158,
-    h: 74,
-    deps: [0],
-    coderIdx: 0,
-    checkerIdx: 2,
-    duration: 1.6,
-  },
-  {
-    label: 'CV & Ship',
-    x: 252,
-    y: 190,
-    w: 158,
-    h: 74,
-    deps: [0, 1],
-    coderIdx: 1,
-    checkerIdx: 3,
+    botIdx: 1,
     duration: 1.7,
+  },
+  {
+    label: 'Review',
+    x: 266,
+    y: 134,
+    w: 168,
+    h: 64,
+    deps: [0, 1],
+    botIdx: 2,
+    duration: 1.3,
   },
 ];
 
-const SHIP_NODE = { x: 478, y: 122, w: 168, h: 106 } as const;
+const SHIP_NODE = { x: 488, y: 108, w: 164, h: 114 } as const;
 
 function createInitialTasks(): SwarmTaskState[] {
   return Array.from({ length: SWARM_TASKS.length }, () => ({
@@ -127,12 +106,11 @@ function createInitialTasks(): SwarmTaskState[] {
   }));
 }
 
-function createPersonas(): SwarmPersona[] {
+function createBots(): BotAvatar[] {
   const defs = [
-    { name: 'Coder 1', color: '#38bdf8', accent: '#bae6fd', homeX: 116, homeY: 298 },
-    { name: 'Coder 2', color: '#2dd4bf', accent: '#99f6e4', homeX: 266, homeY: 298 },
-    { name: 'Tester', color: '#fbbf24', accent: '#fde68a', homeX: 416, homeY: 298 },
-    { name: 'Reviewer', color: '#a78bfa', accent: '#ddd6fe', homeX: 566, homeY: 298 },
+    { name: 'Coder', color: '#38bdf8', accent: '#bae6fd', homeX: 162, homeY: 288 },
+    { name: 'Tester', color: '#fbbf24', accent: '#fde68a', homeX: 342, homeY: 288 },
+    { name: 'Reviewer', color: '#a78bfa', accent: '#ddd6fe', homeX: 522, homeY: 288 },
   ] as const;
 
   return defs.map((d) => ({
@@ -153,55 +131,36 @@ function createPersonas(): SwarmPersona[] {
   }));
 }
 
-function setPersonaTarget(p: SwarmPersona, tx: number, ty: number, busy: boolean): void {
-  p.busy = busy;
-  if (Math.hypot(p.targetX - tx, p.targetY - ty) > 6) {
-    p.fromX = p.x;
-    p.fromY = p.y;
-    p.targetX = tx;
-    p.targetY = ty;
-    p.hopT = 0;
+function setBotTarget(b: BotAvatar, tx: number, ty: number, busy: boolean): void {
+  b.busy = busy;
+  if (Math.hypot(b.targetX - tx, b.targetY - ty) > 6) {
+    b.fromX = b.x;
+    b.fromY = b.y;
+    b.targetX = tx;
+    b.targetY = ty;
+    b.hopT = 0;
   }
 }
 
-function stepPersona(p: SwarmPersona, dt: number): void {
-  if (p.hopT < 1) {
-    p.hopT = Math.min(1, p.hopT + dt * 2.5);
-    const t = p.hopT;
+function stepBot(b: BotAvatar, dt: number): void {
+  if (b.hopT < 1) {
+    b.hopT = Math.min(1, b.hopT + dt * 2.5);
+    const t = b.hopT;
     const ease = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
-    const dist = Math.hypot(p.targetX - p.fromX, p.targetY - p.fromY);
-    const arcHeight = Math.min(48, Math.max(18, dist * 0.22));
-    p.x = p.fromX + (p.targetX - p.fromX) * ease;
-    p.y = p.fromY + (p.targetY - p.fromY) * ease - Math.sin(t * Math.PI) * arcHeight;
+    const dist = Math.hypot(b.targetX - b.fromX, b.targetY - b.fromY);
+    const arcH = Math.min(52, Math.max(20, dist * 0.24));
+    b.x = b.fromX + (b.targetX - b.fromX) * ease;
+    b.y = b.fromY + (b.targetY - b.fromY) * ease - Math.sin(t * Math.PI) * arcH;
 
-    p.trail.push({ x: p.x, y: p.y });
-    if (p.trail.length > 9) {
-      p.trail.shift();
+    b.trail.push({ x: b.x, y: b.y });
+    if (b.trail.length > 8) {
+      b.trail.shift();
     }
   } else {
-    p.x = p.targetX;
-    p.y = p.targetY;
-    if (p.trail.length > 0) {
-      p.trail.shift();
-    }
-  }
-}
-
-function drawBackdrop(ctx: CanvasRenderingContext2D): void {
-  ctx.fillStyle = '#07110d';
-  ctx.fillRect(0, 0, DEMO_W, DEMO_H);
-
-  const glow = ctx.createRadialGradient(DEMO_W * 0.5, 54, 16, DEMO_W * 0.5, 150, 340);
-  glow.addColorStop(0, 'rgba(16, 185, 129, 0.16)');
-  glow.addColorStop(0.65, 'rgba(15, 108, 74, 0.06)');
-  glow.addColorStop(1, 'rgba(7, 17, 13, 0)');
-  ctx.fillStyle = glow;
-  ctx.fillRect(0, 0, DEMO_W, DEMO_H);
-
-  ctx.fillStyle = 'rgba(52, 211, 153, 0.08)';
-  for (let y = 60; y < DEMO_H - 14; y += 24) {
-    for (let x = 24; x < DEMO_W - 14; x += 24) {
-      ctx.fillRect(x, y, 1.5, 1.5);
+    b.x = b.targetX;
+    b.y = b.targetY;
+    if (b.trail.length > 0) {
+      b.trail.shift();
     }
   }
 }
@@ -218,142 +177,94 @@ function drawCurve(
   ctx.beginPath();
   ctx.moveTo(x1, y1);
   ctx.bezierCurveTo(cx, y1, cx, y2, x2, y2);
-  ctx.strokeStyle = lit ? '#34d399' : '#1e3e32';
-  ctx.lineWidth = lit ? 2.4 : 1.5;
+  ctx.strokeStyle = lit ? '#34d399' : '#1f4437';
+  ctx.lineWidth = lit ? 3 : 2;
   ctx.stroke();
 }
 
-function drawPersonaAvatar(
+function drawBot(
   ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  name: string,
-  color: string,
-  accent: string,
-  busy: boolean,
-  jumping: boolean,
+  bot: BotAvatar,
   elapsed: number,
   phaseSeed: number,
-  trail: readonly { x: number; y: number }[],
 ): void {
-  // Motion trail while leaping
-  for (let i = 0; i < trail.length; i += 1) {
-    const pt = trail[i];
+  const jumping = bot.hopT < 1;
+
+  for (let i = 0; i < bot.trail.length; i += 1) {
+    const pt = bot.trail[i];
     if (!pt) {
       continue;
     }
-    const frac = (i + 1) / (trail.length + 1);
+    const frac = (i + 1) / (bot.trail.length + 1);
     ctx.beginPath();
-    ctx.arc(pt.x, pt.y, 4 + frac * 5, 0, Math.PI * 2);
-    ctx.fillStyle = color;
-    ctx.globalAlpha = frac * 0.32;
+    ctx.arc(pt.x, pt.y, 4 + frac * 5.5, 0, Math.PI * 2);
+    ctx.fillStyle = bot.color;
+    ctx.globalAlpha = frac * 0.34;
     ctx.fill();
   }
   ctx.globalAlpha = 1;
 
-  const bob = jumping ? 0 : Math.sin(elapsed * (busy ? 9 : 3.5) + phaseSeed) * (busy ? 2.8 : 1.5);
-  const py = y + bob;
+  const bob = jumping
+    ? 0
+    : Math.sin(elapsed * (bot.busy ? 8.5 : 3.2) + phaseSeed) * (bot.busy ? 3 : 1.6);
+  const py = bot.y + bob;
 
   ctx.save();
-  // Soft glow aura
+  // Glow aura
   ctx.beginPath();
-  ctx.arc(x, py, busy || jumping ? 18 : 14, 0, Math.PI * 2);
-  ctx.fillStyle = color;
-  ctx.globalAlpha = busy || jumping ? 0.24 : 0.12;
+  ctx.arc(bot.x, py, bot.busy || jumping ? 22 : 16, 0, Math.PI * 2);
+  ctx.fillStyle = bot.color;
+  ctx.globalAlpha = bot.busy || jumping ? 0.25 : 0.12;
   ctx.fill();
   ctx.globalAlpha = 1;
 
-  // Bot head body
+  // Cute rounded bot head (compact vertical footprint so perched bots never touch cards)
   ctx.fillStyle = '#091812';
-  roundRect(ctx, x - 14, py - 12, 28, 22, 7);
+  roundRect(ctx, bot.x - 15, py - 12, 30, 22, 7);
   ctx.fill();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = bot.color;
+  ctx.lineWidth = 2.4;
   ctx.stroke();
 
   // Antenna
   ctx.beginPath();
-  ctx.moveTo(x, py - 12);
-  ctx.lineTo(x, py - 17);
-  ctx.strokeStyle = color;
+  ctx.moveTo(bot.x, py - 12);
+  ctx.lineTo(bot.x, py - 17);
+  ctx.strokeStyle = bot.color;
   ctx.lineWidth = 1.8;
   ctx.stroke();
   ctx.beginPath();
-  ctx.arc(x, py - 18.5, 2.3, 0, Math.PI * 2);
-  ctx.fillStyle = accent;
+  ctx.arc(bot.x, py - 18.5, 2.4, 0, Math.PI * 2);
+  ctx.fillStyle = bot.accent;
   ctx.fill();
 
-  // Visor & glowing eyes
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
-  roundRect(ctx, x - 9, py - 7, 18, 10, 4);
+  // Visor & expressive glowing eyes
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
+  roundRect(ctx, bot.x - 10, py - 7, 20, 10, 4);
   ctx.fill();
 
-  ctx.fillStyle = accent;
-  const eyeScale = busy ? 2.3 : 1.9;
+  ctx.fillStyle = bot.accent;
+  const eyeR = bot.busy ? 2.5 : 2.1;
   ctx.beginPath();
-  ctx.arc(x - 4.5, py - 2, eyeScale, 0, Math.PI * 2);
-  ctx.arc(x + 4.5, py - 2, eyeScale, 0, Math.PI * 2);
+  ctx.arc(bot.x - 5, py - 2, eyeR, 0, Math.PI * 2);
+  ctx.arc(bot.x + 5, py - 2, eyeR, 0, Math.PI * 2);
   ctx.fill();
 
-  // Crisp name tag pill under avatar
-  ctx.font = `700 10px ${MONO}`;
-  const labelW = ctx.measureText(name).width + 12;
-  ctx.fillStyle = 'rgba(7, 17, 13, 0.92)';
-  roundRect(ctx, x - labelW / 2, py + 12, labelW, 15, 4);
+  // Clean readable name badge below avatar
+  ctx.font = `700 11px ${MONO}`;
+  const lw = ctx.measureText(bot.name).width + 12;
+  ctx.fillStyle = 'rgba(7, 17, 13, 0.94)';
+  roundRect(ctx, bot.x - lw / 2, py + 12, lw, 16, 4);
   ctx.fill();
-  ctx.strokeStyle = color;
-  ctx.lineWidth = 1;
+  ctx.strokeStyle = bot.color;
+  ctx.lineWidth = 1.2;
   ctx.stroke();
 
-  ctx.fillStyle = accent;
+  ctx.fillStyle = bot.accent;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(name, x, py + 19.5);
+  ctx.fillText(bot.name, bot.x, py + 20.5);
   ctx.restore();
-}
-
-function drawHeader(
-  ctx: CanvasRenderingContext2D,
-  mode: DelamainMode,
-  planStep: number,
-  doneCount: number,
-  shipped: boolean,
-): void {
-  const drawTab = (
-    rect: { x: number; y: number; w: number; h: number },
-    label: string,
-    active: boolean,
-  ): void => {
-    ctx.fillStyle = active ? 'rgba(16, 185, 129, 0.24)' : 'rgba(14, 30, 24, 0.9)';
-    roundRect(ctx, rect.x, rect.y, rect.w, rect.h, 7);
-    ctx.fill();
-    ctx.strokeStyle = active ? '#34d399' : '#1d3c30';
-    ctx.lineWidth = active ? 1.8 : 1;
-    ctx.stroke();
-
-    ctx.fillStyle = active ? '#ecfdf5' : '#85ab9c';
-    ctx.font = `${active ? 700 : 600} 13px ${MONO}`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2 + 0.5);
-  };
-
-  drawTab(TAB_PLAN, '01 PLAN', mode === 'plan');
-  drawTab(TAB_SWARM, '02 SWARM', mode === 'swarm');
-
-  ctx.textAlign = 'right';
-  ctx.textBaseline = 'middle';
-  ctx.font = `700 13px ${MONO}`;
-  if (mode === 'plan') {
-    ctx.fillStyle = '#6ee7b7';
-    ctx.fillText(planStep >= 4 ? '✓ PLAN READY' : 'PLANNING FEATURE…', DEMO_W - PAD, 29);
-  } else if (shipped) {
-    ctx.fillStyle = '#34d399';
-    ctx.fillText('✓ SHIPPED BY SWARM', DEMO_W - PAD, 29);
-  } else {
-    ctx.fillStyle = '#6ee7b7';
-    ctx.fillText(`${doneCount}/${SWARM_TASKS.length} DONE · SWARM LIVE`, DEMO_W - PAD, 29);
-  }
 }
 
 export const createDelamainPipelineSurface: DemoFactory = (): DemoSurface => {
@@ -365,25 +276,25 @@ export const createDelamainPipelineSurface: DemoFactory = (): DemoSurface => {
 
   let planTimer = 0;
   let planStep = 0;
-  const planner: SwarmPersona = {
+  const planner: BotAvatar = {
     name: 'Planner',
     color: '#34d399',
     accent: '#a7f3d0',
-    homeX: 93,
-    homeY: 130,
-    x: 93,
-    y: 130,
-    fromX: 93,
-    fromY: 130,
-    targetX: 93,
-    targetY: 130,
+    homeX: 121,
+    homeY: 96,
+    x: 121,
+    y: 96,
+    fromX: 121,
+    fromY: 96,
+    targetX: 121,
+    targetY: 96,
     hopT: 1,
     busy: true,
     trail: [],
   };
 
   let tasks: SwarmTaskState[] = createInitialTasks();
-  let personas: SwarmPersona[] = createPersonas();
+  let bots: BotAvatar[] = createBots();
   let swarmClock = 0;
   let swarmBoost = 0;
   let shipProgress = 0;
@@ -397,7 +308,7 @@ export const createDelamainPipelineSurface: DemoFactory = (): DemoSurface => {
     const first = PLAN_STOPS[0];
     if (first) {
       planner.x = first.x + first.w / 2;
-      planner.y = first.y - 6;
+      planner.y = first.y - 26;
       planner.fromX = planner.x;
       planner.fromY = planner.y;
       planner.targetX = planner.x;
@@ -410,7 +321,7 @@ export const createDelamainPipelineSurface: DemoFactory = (): DemoSurface => {
   function resetSwarm(boost: boolean): void {
     mode = 'swarm';
     tasks = createInitialTasks();
-    personas = createPersonas();
+    bots = createBots();
     swarmClock = 0;
     swarmBoost = boost ? 2.0 : 0;
     shipProgress = 0;
@@ -420,25 +331,25 @@ export const createDelamainPipelineSurface: DemoFactory = (): DemoSurface => {
 
   function stepPlan(dt: number): void {
     planTimer += dt;
-    planStep = Math.min(PLAN_STOPS.length - 1, Math.floor(planTimer / 1.05));
+    planStep = Math.min(PLAN_STOPS.length - 1, Math.floor(planTimer / 1.2));
     const stop = PLAN_STOPS[planStep];
     if (stop) {
-      setPersonaTarget(planner, stop.x + stop.w / 2, stop.y - 6, true);
+      setBotTarget(planner, stop.x + stop.w / 2, stop.y - 26, true);
     }
-    stepPersona(planner, dt);
+    stepBot(planner, dt);
 
-    if (planTimer > 5.4) {
+    if (planTimer > 4.2) {
       resetSwarm(false);
     }
   }
 
   function stepSwarm(dt: number): void {
-    const mult = swarmBoost > 0 ? 1.65 : 1;
+    const mult = swarmBoost > 0 ? 1.7 : 1;
     swarmBoost = Math.max(0, swarmBoost - dt);
     const stepDt = dt * mult;
     swarmClock += stepDt;
 
-    const assigned: boolean[] = [false, false, false, false];
+    const assigned: boolean[] = [false, false, false];
     let allDone = true;
 
     for (let i = 0; i < SWARM_TASKS.length; i += 1) {
@@ -451,31 +362,19 @@ export const createDelamainPipelineSurface: DemoFactory = (): DemoSurface => {
       if (st.status === 'waiting') {
         const ready = def.deps.every((d) => tasks[d]?.status === 'done');
         if (ready) {
-          st.status = 'coding';
+          st.status = 'working';
           st.progress = 0;
         }
       }
 
-      if (st.status === 'coding') {
-        const coder = personas[def.coderIdx];
-        if (coder) {
-          assigned[def.coderIdx] = true;
-          setPersonaTarget(coder, def.x + def.w * 0.5, def.y - 4, true);
-          if (coder.hopT > 0.75) {
-            st.progress += stepDt / (def.duration * 0.62);
-          }
-        }
-        if (st.progress >= 1) {
-          st.status = 'checking';
-          st.progress = 0;
-        }
-      } else if (st.status === 'checking') {
-        const checker = personas[def.checkerIdx];
-        if (checker) {
-          assigned[def.checkerIdx] = true;
-          setPersonaTarget(checker, def.x + def.w * 0.5, def.y - 4, true);
-          if (checker.hopT > 0.75) {
-            st.progress += stepDt / (def.duration * 0.38);
+      if (st.status === 'working') {
+        const bot = bots[def.botIdx];
+        if (bot) {
+          assigned[def.botIdx] = true;
+          // Perch cleanly above card center so bot & name tag sit in clear open air!
+          setBotTarget(bot, def.x + def.w / 2, def.y - 32, true);
+          if (bot.hopT > 0.72) {
+            st.progress += stepDt / def.duration;
           }
         }
         if (st.progress >= 1) {
@@ -492,283 +391,39 @@ export const createDelamainPipelineSurface: DemoFactory = (): DemoSurface => {
 
     if (allDone) {
       if (!shipped) {
-        shipProgress = Math.min(1, shipProgress + stepDt * 1.15);
+        shipProgress = Math.min(1, shipProgress + stepDt * 1.4);
         if (shipProgress >= 1) {
           shipped = true;
           shippedAt = swarmClock;
         }
       }
-      // Swarm celebrates around the Shipped node!
-      const offsets = [
-        { dx: -44, dy: -10 },
-        { dx: 44, dy: -10 },
-        { dx: -36, dy: 118 },
-        { dx: 36, dy: 118 },
+      const cheerOffsets = [
+        { dx: -44, dy: -26 },
+        { dx: 44, dy: -26 },
+        { dx: 0, dy: 140 },
       ] as const;
-      for (let i = 0; i < personas.length; i += 1) {
-        const p = personas[i];
-        const off = offsets[i];
-        if (p && off) {
+      for (let i = 0; i < bots.length; i += 1) {
+        const b = bots[i];
+        const off = cheerOffsets[i];
+        if (b && off) {
           assigned[i] = true;
-          setPersonaTarget(p, SHIP_NODE.x + SHIP_NODE.w / 2 + off.dx, SHIP_NODE.y + off.dy, true);
+          setBotTarget(b, SHIP_NODE.x + SHIP_NODE.w / 2 + off.dx, SHIP_NODE.y + off.dy, true);
         }
       }
-      if (shipped && swarmClock - shippedAt > 2.8) {
+      if (shipped && swarmClock - shippedAt > 2.6) {
         resetPlan();
       }
     }
 
-    for (let i = 0; i < personas.length; i += 1) {
-      const p = personas[i];
-      if (!p) {
+    for (let i = 0; i < bots.length; i += 1) {
+      const b = bots[i];
+      if (!b) {
         continue;
       }
       if (!assigned[i]) {
-        setPersonaTarget(p, p.homeX, p.homeY, false);
+        setBotTarget(b, b.homeX, b.homeY, false);
       }
-      stepPersona(p, dt);
-    }
-  }
-
-  function drawPlanScene(): void {
-    if (!ctx) {
-      return;
-    }
-
-    const s0 = PLAN_STOPS[0];
-    const s1 = PLAN_STOPS[1];
-    const s2 = PLAN_STOPS[2];
-    const s3 = PLAN_STOPS[3];
-    const s4 = PLAN_STOPS[4];
-    if (s0 && s1 && s2 && s3 && s4) {
-      drawCurve(ctx, s0.x + s0.w, s0.y + s0.h / 2, s1.x, s1.y + s1.h / 2, planStep >= 1);
-      drawCurve(ctx, s0.x + s0.w, s0.y + s0.h / 2, s2.x, s2.y + s2.h / 2, planStep >= 2);
-      drawCurve(ctx, s1.x + s1.w, s1.y + s1.h / 2, s3.x, s3.y + s3.h / 2, planStep >= 3);
-      drawCurve(ctx, s2.x + s2.w, s2.y + s2.h / 2, s3.x, s3.y + s3.h / 2, planStep >= 3);
-      drawCurve(ctx, s3.x + s3.w, s3.y + s3.h / 2, s4.x, s4.y + s4.h / 2, planStep >= 4);
-    }
-
-    for (let i = 0; i < PLAN_STOPS.length; i += 1) {
-      const stop = PLAN_STOPS[i];
-      if (!stop) {
-        continue;
-      }
-      const reached = i <= planStep;
-      const current = i === planStep;
-
-      ctx.fillStyle = reached ? 'rgba(16, 185, 129, 0.18)' : 'rgba(11, 24, 19, 0.94)';
-      roundRect(ctx, stop.x, stop.y, stop.w, stop.h, 12);
-      ctx.fill();
-      ctx.strokeStyle = current ? '#6ee7b7' : reached ? '#34d399' : '#1f3f33';
-      ctx.lineWidth = current ? 2.4 : reached ? 1.8 : 1.2;
-      ctx.stroke();
-
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = reached ? '#ecfdf5' : '#7ea395';
-      ctx.font = `700 16px ${SANS}`;
-      ctx.fillText(stop.label, stop.x + stop.w / 2, stop.y + stop.h * 0.42);
-
-      ctx.fillStyle = reached ? '#a7f3d0' : '#587a6c';
-      ctx.font = `600 11px ${MONO}`;
-      ctx.fillText(
-        reached && i > 0 ? `✓ ${stop.sub}` : stop.sub,
-        stop.x + stop.w / 2,
-        stop.y + stop.h * 0.72,
-      );
-    }
-
-    drawPersonaAvatar(
-      ctx,
-      planner.x,
-      planner.y,
-      planner.name,
-      planner.color,
-      planner.accent,
-      true,
-      planner.hopT < 1,
-      elapsed,
-      0,
-      planner.trail,
-    );
-  }
-
-  function drawSwarmScene(): void {
-    if (!ctx) {
-      return;
-    }
-
-    // Dependency curves
-    for (let i = 0; i < SWARM_TASKS.length; i += 1) {
-      const target = SWARM_TASKS[i];
-      if (!target) {
-        continue;
-      }
-      for (const depIdx of target.deps) {
-        const src = SWARM_TASKS[depIdx];
-        const srcSt = tasks[depIdx];
-        if (!src || !srcSt) {
-          continue;
-        }
-        drawCurve(
-          ctx,
-          src.x + src.w,
-          src.y + src.h / 2,
-          target.x,
-          target.y + target.h / 2,
-          srcSt.status === 'done',
-        );
-      }
-    }
-
-    for (const idx of [2, 3] as const) {
-      const src = SWARM_TASKS[idx];
-      const srcSt = tasks[idx];
-      if (src && srcSt) {
-        drawCurve(
-          ctx,
-          src.x + src.w,
-          src.y + src.h / 2,
-          SHIP_NODE.x,
-          SHIP_NODE.y + SHIP_NODE.h / 2,
-          srcSt.status === 'done',
-        );
-      }
-    }
-
-    // Ticket Cards
-    for (let i = 0; i < SWARM_TASKS.length; i += 1) {
-      const def = SWARM_TASKS[i];
-      const st = tasks[i];
-      if (!def || !st) {
-        continue;
-      }
-
-      const accent =
-        st.status === 'done'
-          ? '#34d399'
-          : st.status === 'coding'
-            ? '#38bdf8'
-            : st.status === 'checking'
-              ? '#fbbf24'
-              : '#27473b';
-
-      ctx.fillStyle = st.status === 'done' ? 'rgba(16, 185, 129, 0.18)' : 'rgba(11, 24, 19, 0.95)';
-      roundRect(ctx, def.x, def.y, def.w, def.h, 11);
-      ctx.fill();
-      ctx.strokeStyle = accent;
-      ctx.lineWidth = st.status === 'waiting' ? 1.2 : 2;
-      ctx.stroke();
-
-      ctx.textAlign = 'left';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = st.status === 'waiting' ? '#7a9e90' : '#ecfdf5';
-      ctx.font = `700 15px ${SANS}`;
-      ctx.fillText(def.label, def.x + 14, def.y + 22);
-
-      const badge =
-        st.status === 'done'
-          ? '✓ Done'
-          : st.status === 'coding'
-            ? 'Coding…'
-            : st.status === 'checking'
-              ? 'Testing…'
-              : 'Waiting';
-      ctx.fillStyle = st.status === 'waiting' ? '#587a6c' : accent;
-      ctx.font = `600 11px ${MONO}`;
-      ctx.fillText(badge, def.x + 14, def.y + 41);
-
-      const barX = def.x + 14;
-      const barY = def.y + 56;
-      const barW = def.w - 28;
-      ctx.fillStyle = '#122820';
-      roundRect(ctx, barX, barY, barW, 7, 3.5);
-      ctx.fill();
-
-      const frac =
-        st.status === 'done'
-          ? 1
-          : st.status === 'coding'
-            ? st.progress * 0.65
-            : st.status === 'checking'
-              ? 0.65 + st.progress * 0.35
-              : 0;
-      if (frac > 0) {
-        ctx.fillStyle = accent;
-        roundRect(ctx, barX, barY, Math.max(7, barW * frac), 7, 3.5);
-        ctx.fill();
-      }
-    }
-
-    // Shipped Goal Card
-    ctx.fillStyle = shipped ? 'rgba(16, 185, 129, 0.26)' : 'rgba(11, 24, 19, 0.94)';
-    roundRect(ctx, SHIP_NODE.x, SHIP_NODE.y, SHIP_NODE.w, SHIP_NODE.h, 14);
-    ctx.fill();
-    ctx.strokeStyle = shipped ? '#34d399' : shipProgress > 0 ? '#6ee7b7' : '#234739';
-    ctx.lineWidth = shipped ? 2.4 : 1.4;
-    ctx.stroke();
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = shipped ? '#ecfdf5' : '#94b8aa';
-    ctx.font = `700 19px ${SANS}`;
-    ctx.fillText(
-      shipped ? '✓ k-node.ch' : 'k-node.ch',
-      SHIP_NODE.x + SHIP_NODE.w / 2,
-      SHIP_NODE.y + 42,
-    );
-
-    ctx.fillStyle = shipped ? '#a7f3d0' : '#6c8d80';
-    ctx.font = `600 12px ${MONO}`;
-    ctx.fillText(
-      shipped
-        ? 'Live & verified!'
-        : shipProgress > 0
-          ? `${Math.round(shipProgress * 100)}%`
-          : 'Ready to ship',
-      SHIP_NODE.x + SHIP_NODE.w / 2,
-      SHIP_NODE.y + 72,
-    );
-
-    if (shipped) {
-      const ringAge = swarmClock - shippedAt;
-      if (ringAge < 1.1) {
-        ctx.save();
-        ctx.strokeStyle = `rgba(52, 211, 153, ${(1 - ringAge / 1.1).toFixed(2)})`;
-        ctx.lineWidth = 2.5;
-        const pad = ringAge * 14;
-        roundRect(
-          ctx,
-          SHIP_NODE.x - pad,
-          SHIP_NODE.y - pad,
-          SHIP_NODE.w + pad * 2,
-          SHIP_NODE.h + pad * 2,
-          16,
-        );
-        ctx.stroke();
-        ctx.restore();
-      }
-    }
-
-    // Draw all leaping AI Agent Personas on top!
-    for (let i = 0; i < personas.length; i += 1) {
-      const p = personas[i];
-      if (!p) {
-        continue;
-      }
-      drawPersonaAvatar(
-        ctx,
-        p.x,
-        p.y,
-        p.name,
-        p.color,
-        p.accent,
-        p.busy,
-        p.hopT < 1,
-        elapsed,
-        i * 1.7,
-        p.trail,
-      );
+      stepBot(b, dt);
     }
   }
 
@@ -776,14 +431,179 @@ export const createDelamainPipelineSurface: DemoFactory = (): DemoSurface => {
     if (!ctx) {
       return;
     }
-    drawBackdrop(ctx);
-    const doneCount = tasks.filter((t) => t.status === 'done').length;
-    drawHeader(ctx, mode, planStep, doneCount, shipped);
+
+    // Deep emerald backdrop
+    const bg = ctx.createLinearGradient(0, 0, 0, DEMO_H);
+    bg.addColorStop(0, '#071c15');
+    bg.addColorStop(1, '#040c09');
+    ctx.fillStyle = bg;
+    ctx.fillRect(0, 0, DEMO_W, DEMO_H);
+
+    const glow = ctx.createRadialGradient(DEMO_W * 0.5, 140, 20, DEMO_W * 0.5, 160, 320);
+    glow.addColorStop(0, 'rgba(16, 185, 129, 0.16)');
+    glow.addColorStop(1, 'rgba(4, 12, 9, 0)');
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, DEMO_W, DEMO_H);
+
+    // Single clean top status label (no cramped tab bar)
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
+    ctx.fillStyle = '#6ee7b7';
+    ctx.font = `700 13.5px ${MONO}`;
+    const headline =
+      mode === 'plan'
+        ? 'AI PLANNER · MAPPING TASKS'
+        : shipped
+          ? '✓ APP BUILT & SHIPPED BY AI TEAM'
+          : 'AI BOT TEAM · WORKING IN PARALLEL';
+    ctx.fillText(headline, 32, 34);
+
     if (mode === 'plan') {
-      drawPlanScene();
-    } else {
-      drawSwarmScene();
+      for (let i = 0; i < PLAN_STOPS.length - 1; i += 1) {
+        const a = PLAN_STOPS[i]!;
+        const b = PLAN_STOPS[i + 1]!;
+        drawCurve(ctx, a.x + a.w, a.y + a.h / 2, b.x, b.y + b.h / 2, planStep > i);
+      }
+
+      for (let i = 0; i < PLAN_STOPS.length; i += 1) {
+        const stop = PLAN_STOPS[i]!;
+        const reached = i <= planStep;
+        const current = i === planStep;
+
+        roundRect(ctx, stop.x, stop.y, stop.w, stop.h, 14);
+        ctx.fillStyle = reached ? 'rgba(16, 185, 129, 0.2)' : 'rgba(11, 24, 19, 0.94)';
+        ctx.fill();
+        ctx.strokeStyle = current ? '#6ee7b7' : reached ? '#34d399' : '#214537';
+        ctx.lineWidth = current ? 2.8 : 1.6;
+        ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = reached ? '#ffffff' : '#7ea395';
+        ctx.font = `700 20px ${SANS}`;
+        ctx.fillText(stop.label, stop.x + stop.w / 2, stop.y + 42);
+
+        ctx.fillStyle = reached ? '#a7f3d0' : '#587a6c';
+        ctx.font = `600 13px ${MONO}`;
+        ctx.fillText(reached ? `✓ ${stop.sub}` : stop.sub, stop.x + stop.w / 2, stop.y + 76);
+      }
+
+      drawBot(ctx, planner, elapsed, 0);
+      return;
     }
+
+    // Swarm Mode Connections
+    const t0 = SWARM_TASKS[0]!;
+    const t1 = SWARM_TASKS[1]!;
+    const t2 = SWARM_TASKS[2]!;
+    drawCurve(
+      ctx,
+      t0.x + t0.w,
+      t0.y + t0.h / 2,
+      t2.x,
+      t2.y + t2.h / 2,
+      tasks[0]?.status === 'done',
+    );
+    drawCurve(
+      ctx,
+      t1.x + t1.w,
+      t1.y + t1.h / 2,
+      t2.x,
+      t2.y + t2.h / 2,
+      tasks[1]?.status === 'done',
+    );
+    drawCurve(
+      ctx,
+      t2.x + t2.w,
+      t2.y + t2.h / 2,
+      SHIP_NODE.x,
+      SHIP_NODE.y + SHIP_NODE.h / 2,
+      tasks[2]?.status === 'done',
+    );
+
+    // 3 Roomy Task Cards
+    for (let i = 0; i < SWARM_TASKS.length; i += 1) {
+      const def = SWARM_TASKS[i]!;
+      const st = tasks[i]!;
+      const bot = bots[def.botIdx]!;
+      const accent =
+        st.status === 'done' ? '#34d399' : st.status === 'working' ? bot.color : '#284a3d';
+
+      roundRect(ctx, def.x, def.y, def.w, def.h, 13);
+      ctx.fillStyle = st.status === 'done' ? 'rgba(16, 185, 129, 0.2)' : 'rgba(10, 24, 19, 0.95)';
+      ctx.fill();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = st.status === 'waiting' ? 1.4 : 2.4;
+      ctx.stroke();
+
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = st.status === 'waiting' ? '#7a9e90' : '#ffffff';
+      ctx.font = `700 16px ${SANS}`;
+      ctx.fillText(def.label, def.x + 15, def.y + 22);
+
+      // Clean thick progress bar
+      const barX = def.x + 15;
+      const barY = def.y + def.h - 19;
+      const barW = def.w - 30;
+      roundRect(ctx, barX, barY, barW, 9, 4.5);
+      ctx.fillStyle = '#122a22';
+      ctx.fill();
+
+      const frac = st.status === 'done' ? 1 : st.status === 'working' ? st.progress : 0;
+      if (frac > 0) {
+        roundRect(ctx, barX, barY, Math.max(9, barW * frac), 9, 4.5);
+        ctx.fillStyle = accent;
+        ctx.fill();
+      }
+    }
+
+    // Right Hero: Shipped Goal Card
+    roundRect(ctx, SHIP_NODE.x, SHIP_NODE.y, SHIP_NODE.w, SHIP_NODE.h, 16);
+    ctx.fillStyle = shipped ? 'rgba(16, 185, 129, 0.28)' : 'rgba(10, 24, 19, 0.95)';
+    ctx.fill();
+    ctx.strokeStyle = shipped ? '#34d399' : shipProgress > 0 ? '#6ee7b7' : '#264b3c';
+    ctx.lineWidth = shipped ? 2.8 : 1.6;
+    ctx.stroke();
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillStyle = shipped ? '#ffffff' : '#94b8aa';
+    ctx.font = `700 22px ${SANS}`;
+    ctx.fillText(shipped ? '✓ LIVE!' : 'SHIP', SHIP_NODE.x + SHIP_NODE.w / 2, SHIP_NODE.y + 46);
+
+    ctx.fillStyle = shipped ? '#a7f3d0' : '#6c8d80';
+    ctx.font = `700 13px ${MONO}`;
+    ctx.fillText(
+      shipped ? 'VERIFIED' : shipProgress > 0 ? `${Math.round(shipProgress * 100)}%` : 'WAITING',
+      SHIP_NODE.x + SHIP_NODE.w / 2,
+      SHIP_NODE.y + 82,
+    );
+
+    if (shipped) {
+      const ringAge = swarmClock - shippedAt;
+      if (ringAge < 1.1) {
+        ctx.save();
+        ctx.strokeStyle = `rgba(52, 211, 153, ${(1 - ringAge / 1.1).toFixed(2)})`;
+        ctx.lineWidth = 3;
+        const pad = ringAge * 18;
+        roundRect(
+          ctx,
+          SHIP_NODE.x - pad,
+          SHIP_NODE.y - pad,
+          SHIP_NODE.w + pad * 2,
+          SHIP_NODE.h + pad * 2,
+          18,
+        );
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Draw all 3 leaping bots on top!
+    bots.forEach((b, idx) => {
+      drawBot(ctx, b, elapsed, idx * 1.9);
+    });
   }
 
   render();
@@ -794,7 +614,6 @@ export const createDelamainPipelineSurface: DemoFactory = (): DemoSurface => {
       const dt = lastTime === 0 ? 0.016 : Math.min(0.05, Math.max(0, (timeMs - lastTime) / 1000));
       lastTime = timeMs;
       elapsed += dt;
-
       if (mode === 'plan') {
         stepPlan(dt);
       } else {
@@ -814,20 +633,10 @@ export const createDelamainPipelineSurface: DemoFactory = (): DemoSurface => {
       if (kind !== 'click') {
         return;
       }
-      if (inRect(x, y, TAB_PLAN)) {
-        resetPlan();
-        render();
-        return;
-      }
-      if (inRect(x, y, TAB_SWARM)) {
-        resetSwarm(true);
-        render();
-        return;
-      }
       if (mode === 'plan') {
         if (planStep < PLAN_STOPS.length - 1) {
           planStep += 1;
-          planTimer = planStep * 1.05;
+          planTimer = planStep * 1.2;
         } else {
           resetSwarm(false);
         }
@@ -845,6 +654,8 @@ export const createDelamainPipelineSurface: DemoFactory = (): DemoSurface => {
           return;
         }
       }
+      resetSwarm(true);
+      render();
     },
     dispose(): void {
       /* nothing to release */
