@@ -60,7 +60,9 @@ import {
   computePackPillowZ,
   createPackShell,
 } from './packGeometry';
+import type { SceneMaker } from './packArt';
 import { createPackTextures, createStudioEnvironment } from './packTextures';
+import { type ArtCadence, createArtCadence } from './artCadence';
 import { createRenderScaleGovernor } from './renderScale';
 
 interface DeckSyncState {
@@ -78,7 +80,12 @@ export interface PackScene3dHandle {
   setCards(
     cards: readonly ProjectCardData[],
     surfaces: readonly (DemoSurface | null)[],
-    options?: { readonly startOpened?: boolean; readonly activeIndex?: number },
+    options?: {
+      readonly startOpened?: boolean;
+      readonly activeIndex?: number;
+      /** The sealed pack's number in the series (from 1); it picks the pack art on the wrapper. */
+      readonly packNumber?: number;
+    },
   ): void;
   syncDeck(state: DeckSyncState): void;
   dispose(): void;
@@ -91,6 +98,10 @@ interface PackScene3dOptions {
    * when the scene builds its cards.
    */
   readonly surfaces: () => readonly (DemoSurface | null)[];
+  /** Makes a card scene at a given resolution: the pack art on the wrapper is a picture of one. */
+  readonly makeScene: SceneMaker;
+  /** The first pack's number in the series (from 1); it picks the pack art on the wrapper. */
+  readonly packNumber: number;
   /** Total cards in the full collector set (for authentic #01/16 card numbering). */
   readonly collectionTotal?: number;
   readonly onTearProgress?: (progress: number) => void;
@@ -145,6 +156,10 @@ interface CardRig {
   hoveredMove: number;
   activeMove: number;
   activeMoveUntil: number;
+  /** When the art was last redrawn, on the scene clock; before any redraw, minus infinity. */
+  artDrawnAt: number;
+  /** The art has taken an input that the very next frame should show. */
+  artDirty: boolean;
 }
 
 const CARD_CORE_DEPTH = 0.016;
@@ -167,6 +182,8 @@ const SPIN_DAMPING = 8;
 const SEAL_CUE_SECONDS = 0.9;
 /** Per-frame budget for waking compiled shader programs during GPU warm-up. */
 const GPU_BUDGET_MS = 4;
+/** The longest the first sight of the pack is held back for its wrapper picture. */
+const PICTURE_WAIT_MS = 1200;
 /** Setup slices are run back to back for this long before the page gets to paint again. */
 const SLICE_BUDGET_MS = 6;
 /** Above this the image is sharp enough to show full-resolution card faces. */
@@ -542,7 +559,9 @@ function* buildPackScene3d(
   const studioEnv = createStudioEnvironment(renderer);
   scene.environment = studioEnv.texture;
   yield;
-  const textures = createPackTextures(cardCount, isMobile);
+  const textures = createPackTextures(cardCount, isMobile, options.makeScene);
+  let packNumber = options.packNumber;
+  textures.wrap(packNumber);
   yield;
 
   const ambient = new AmbientLight('#94a3b8', 0.35);
@@ -767,6 +786,7 @@ function* buildPackScene3d(
   // GPU warm-up: nothing is drawn until every shader has compiled off the main thread, and each new
   // set of cards is drawn once behind the sealed wrapper so the tear never pays for first use.
   let gpuReady = false;
+  let pictureWaitEnds: number | null = null;
   let disposed = false;
   let cardsWarm = false;
   /** Programs still to be woken, one frame-budget at a time. Null while they are compiling. */
@@ -875,6 +895,8 @@ function* buildPackScene3d(
       hoveredMove: -1,
       activeMove: -1,
       activeMoveUntil: 0,
+      artDrawnAt: Number.NEGATIVE_INFINITY,
+      artDirty: false,
     };
   }
 
@@ -966,31 +988,73 @@ function* buildPackScene3d(
     }
   }
 
-  const demoInterval = isMobile ? 1 / 16 : 1 / 30;
-  let lastDemoUpdate = -1;
-  let demoDirty = true;
+  // How often the art is redrawn (see artCadence). The stack has one live card and the spread has
+  // all of them, so each layout learns its own pace.
+  const artFullInterval = isMobile ? 1 / 16 : 1 / 30;
+  const stackCadence = createArtCadence(artFullInterval);
+  const spreadCadence = createArtCadence(artFullInterval);
+  const artDue: CardRig[] = [];
 
-  function updateDemos(): void {
-    const shouldRedraw = demoDirty || clockTime - lastDemoUpdate >= demoInterval;
-    if (shouldRedraw) {
-      lastDemoUpdate = clockTime;
-      demoDirty = false;
+  function artCadence(): ArtCadence {
+    return deckLayout === 'spread' ? spreadCadence : stackCadence;
+  }
+
+  /** The visitor did something to this card's art: show it at once, or as soon as the pace allows. */
+  function touchArt(index: number): void {
+    const cadence = artCadence();
+    cadence.wake();
+    const rig = rigs[index];
+    if (rig && cadence.level === 'live') {
+      rig.artDirty = true;
     }
+  }
+
+  function redrawArt(rig: CardRig): void {
+    if (rig.surface && rig.artTexture) {
+      rig.surface.update(clockTime * 1000);
+      rig.artTexture.needsUpdate = true;
+    }
+    rig.artDrawnAt = clockTime;
+    rig.artDirty = false;
+  }
+
+  function updateDemos(dt: number): void {
+    const interval = artCadence().interval;
+    artDue.length = 0;
+    let liveCards = 0;
     rigs.forEach((rig, i) => {
       if (rig.activeMove >= 0 && clockTime >= rig.activeMoveUntil) {
         rig.activeMove = -1;
         rig.textures.setMoveState(rig.hoveredMove, -1);
       }
-      if (!shouldRedraw) {
-        return;
-      }
       const live =
         rig.group.visible && !deckFlipped.has(i) && (deckLayout === 'spread' || i === deckActive);
-      if (live && rig.surface && rig.artTexture) {
-        rig.surface.update(clockTime * 1000);
-        rig.artTexture.needsUpdate = true;
+      if (!live || !rig.surface || !rig.artTexture) {
+        return;
+      }
+      liveCards += 1;
+      if (rig.artDirty || rig.artDrawnAt === Number.NEGATIVE_INFINITY) {
+        redrawArt(rig);
+      } else if (clockTime - rig.artDrawnAt >= interval) {
+        artDue.push(rig);
       }
     });
+    // Cards that fall due together are spread over the next frames, the stalest first, so their
+    // redraws arrive as a steady trickle and not as one long frame
+    let turns = Math.max(1, Math.ceil((liveCards * dt) / interval));
+    while (turns > 0 && artDue.length > 0) {
+      let stalest = 0;
+      for (const [at, rig] of artDue.entries()) {
+        if (rig.artDrawnAt < (artDue[stalest]?.artDrawnAt ?? 0)) {
+          stalest = at;
+        }
+      }
+      const [rig] = artDue.splice(stalest, 1);
+      if (rig) {
+        redrawArt(rig);
+      }
+      turns -= 1;
+    }
   }
 
   // Tear sparks
@@ -1263,15 +1327,22 @@ function* buildPackScene3d(
   function setCards(
     nextCards: readonly ProjectCardData[],
     nextSurfaces: readonly (DemoSurface | null)[],
-    opts?: { readonly startOpened?: boolean; readonly activeIndex?: number },
+    opts?: {
+      readonly startOpened?: boolean;
+      readonly activeIndex?: number;
+      readonly packNumber?: number;
+    },
   ): void {
     buildRigs(nextCards, nextSurfaces);
+    if (!opts?.startOpened && opts?.packNumber !== undefined) {
+      packNumber = opts.packNumber;
+      textures.wrap(packNumber);
+    }
     hoverIndex = -1;
     artHoverIndex = -1;
     moveHoverCard = -1;
     pressArt = null;
     pressMove = null;
-    demoDirty = true;
 
     if (opts?.startOpened) {
       phase = 'deck';
@@ -1521,7 +1592,7 @@ function* buildPackScene3d(
             artHoverIndex = hit.index;
           }
           rigs[hit.index]?.surface?.pointer(hit.art.x, hit.art.y, 'move');
-          demoDirty = true;
+          touchArt(hit.index);
           canvas.style.cursor = 'pointer';
         } else if (hit.moveIndex >= 0) {
           leaveArt();
@@ -1785,7 +1856,7 @@ function* buildPackScene3d(
     if (moved < tapSlop) {
       if (pressed) {
         rigs[pressed.index]?.surface?.pointer(pressed.x, pressed.y, 'click');
-        demoDirty = true;
+        touchArt(pressed.index);
       } else if (pressedMove) {
         const rig = rigs[pressedMove.index];
         if (rig) {
@@ -1793,7 +1864,7 @@ function* buildPackScene3d(
           rig.activeMoveUntil = clockTime + 1.15;
           rig.textures.setMoveState(rig.hoveredMove, rig.activeMove);
           rig.surface?.triggerMove?.(pressedMove.moveIndex);
-          demoDirty = true;
+          touchArt(pressedMove.index);
         }
       } else if (deckLayout === 'stack' && index !== deckActive) {
         options.onSelect(index);
@@ -1954,6 +2025,13 @@ function* buildPackScene3d(
       return true;
     }
     if (!gpuReady) {
+      // The wrapper's picture is usually printed by now. On a slow phone it may not be: wait for
+      // it a moment, so the pack never shows up bare and then changes.
+      const now = performance.now();
+      pictureWaitEnds ??= now + PICTURE_WAIT_MS;
+      if (!textures.pictured() && now < pictureWaitEnds) {
+        return true;
+      }
       // This frame draws the sealed pack for the first time and uploads its maps; start the
       // card uploads on the next one.
       gpuReady = true;
@@ -1971,6 +2049,9 @@ function* buildPackScene3d(
     deckLayout = state.layout;
     deckFlipped = state.flipped;
     deckDismissed = nextDismissed;
+    // A sync follows something the visitor did to the deck, so art that is held still plays for a
+    // moment on the card they turned to
+    artCadence().wake();
 
     let newlyDismissed = false;
     rigs.forEach((rig, i) => {
@@ -2155,7 +2236,7 @@ function* buildPackScene3d(
       glareLight.intensity += (0 - glareLight.intensity) * k;
     }
 
-    updateDemos();
+    updateDemos(dt);
   }
 
   let rafId = 0;
@@ -2290,7 +2371,7 @@ function* buildPackScene3d(
         rig.bright = 1 + (pose.brightness - 1) * e;
         applyRig(rig);
       });
-      updateDemos();
+      updateDemos(dt);
 
       if (t >= 1) {
         phase = 'deck';
@@ -2333,11 +2414,17 @@ function* buildPackScene3d(
     const uploadsLeft = advanceGpuWarmup();
     if (gpuReady) {
       // Only frames of a settled scene say what rendering costs: not uploads, not the opening
-      if (!uploadsLeft && (phase === 'sealed' || phase === 'deck')) {
+      const settled = !uploadsLeft && (phase === 'sealed' || phase === 'deck');
+      if (settled) {
         renderScale.frame(frameMs);
       } else {
         renderScale.skip();
       }
+      // The art is judged after the resolution, and only on frames that show cards
+      const deckSteady = settled && phase === 'deck' && renderScale.resting;
+      const cadence = artCadence();
+      cadence.frame(frameMs, deckSteady);
+      (cadence === stackCadence ? spreadCadence : stackCadence).frame(frameMs, false);
       if (renderScale.scale !== renderer.getPixelRatio()) {
         renderer.setPixelRatio(renderScale.scale);
       }

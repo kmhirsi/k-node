@@ -733,7 +733,10 @@ export function mountBooster(
     disposeSurfaces();
     if (pack3d) {
       surfaces = createSurfacesFor(currentCards);
-      pack3d.setCards(currentCards, surfaces, { startOpened: false });
+      pack3d.setCards(currentCards, surfaces, {
+        startOpened: false,
+        packNumber: collection.getSnapshot().packsOpened + 1,
+      });
     }
     if (tearMeter) {
       tearMeter.style.width = '0%';
@@ -862,6 +865,8 @@ export function mountBooster(
     const firstCards = currentCards;
     pack3d = mountPackScene3d(packCanvas, {
       cards: firstCards,
+      makeScene: (demoId, resolution) => registry.create(demoId, resolution),
+      packNumber: collection.getSnapshot().packsOpened + 1,
       // The scene builds itself over the first frames and asks for the demos when it reaches the
       // cards. If another pack was dealt before that, these cards are never shown.
       surfaces: () => {

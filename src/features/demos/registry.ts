@@ -5,8 +5,11 @@ export type DemoCleanup = () => void;
 export interface DemoRegistry {
   register(demoId: string, factory: DemoFactory): void;
   has(demoId: string): boolean;
-  /** Creates a canvas-backed surface (used as a texture on the 3D cards). */
-  create(demoId: string): DemoSurface | null;
+  /**
+   * Creates a canvas-backed surface (used as a texture on the 3D cards). `resolution` is canvas
+   * pixels per scene pixel; left out, it is the one that suits the device.
+   */
+  create(demoId: string, resolution?: number): DemoSurface | null;
   /** Mounts the surface into a plain DOM container (no-WebGL fallback). */
   mount(demoId: string, container: HTMLElement): DemoCleanup;
 }
@@ -14,8 +17,8 @@ export interface DemoRegistry {
 export function createDemoRegistry(): DemoRegistry {
   const entries = new Map<string, DemoFactory>();
 
-  function create(demoId: string): DemoSurface | null {
-    return entries.get(demoId)?.() ?? null;
+  function create(demoId: string, resolution?: number): DemoSurface | null {
+    return entries.get(demoId)?.(resolution) ?? null;
   }
 
   return {

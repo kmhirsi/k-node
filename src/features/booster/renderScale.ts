@@ -10,6 +10,11 @@
 export interface RenderScaleGovernor {
   /** The pixel ratio to render at. */
   readonly scale: number;
+  /**
+   * True while no test is running or about to: the frames are what the current ratio costs, so
+   * another governor may judge them.
+   */
+  readonly resting: boolean;
   /** Records the time one steady frame took. */
   frame(deltaMs: number): void;
   /**
@@ -150,6 +155,9 @@ export function createRenderScaleGovernor(max: number, min: number): RenderScale
   return {
     get scale(): number {
       return scale;
+    },
+    get resting(): boolean {
+      return mode.kind === 'done' || (mode.kind === 'watch' && slowWindows === 0);
     },
     frame(deltaMs: number): void {
       if (mode.kind === 'done') {

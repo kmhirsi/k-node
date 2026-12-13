@@ -17,36 +17,47 @@ import {
 import {
   CV_DATA,
   INITIAL_PROJECT_DECK,
+  type ProjectCardData,
   SITE_PROFILE,
   TOPOLOGY_EDGES,
   TOPOLOGY_NODES,
 } from './data/site';
 import { mountBooster } from './features/booster/mountBooster';
 import { renderCvSection } from './features/cv/renderCvSection';
-import { createOgjTakoSurface, createPtcgLabSurface } from './features/demos/commonFunDemos';
-import {
-  createLstmForecastSurface,
-  createSpriteGenSurface,
-  createUnetSegSurface,
-} from './features/demos/commonMlDemos';
-import {
-  createMicroBenchSurface,
-  createRustCpuSimSurface,
-  createXdpFilterSurface,
-} from './features/demos/commonSystemsDemos';
-import { createDelamainPipelineSurface } from './features/demos/delamainPipeline';
-import { createGptAttentionSurface } from './features/demos/gptAttention';
-import { createKnodeHubSurface } from './features/demos/knodeHubDemo';
-import { createMakeRobotSurface } from './features/demos/makeRobotArena';
-import { createMemvizEbpfSurface } from './features/demos/memvizEbpf';
-import { createMinicpuSurface } from './features/demos/minicpuDemo';
-import { createPipelineCitySurface } from './features/demos/pipelineCity';
-import { createPtcgCvSurface } from './features/demos/ptcgCvScanner';
+import { createDelamainScene } from './features/demos/delamainScene';
+import { createGptScene } from './features/demos/gptScene';
+import { createKnodeHubScene } from './features/demos/knodeHubScene';
+import { createLstmScene } from './features/demos/lstmScene';
+import { createMemVizScene } from './features/demos/memVizScene';
+import { createMicroBenchScene } from './features/demos/microBenchScene';
+import { createMiniCpuScene } from './features/demos/miniCpuScene';
+import { createPipelineCityScene } from './features/demos/pipelineCityScene';
+import { createPtcgLabScene } from './features/demos/ptcgLabScene';
+import { createPtcgVisionScene } from './features/demos/ptcgVisionScene';
 import { createDemoRegistry } from './features/demos/registry';
+import { createRobotScene } from './features/demos/robotScene';
+import { createRustCpuScene } from './features/demos/rustCpuScene';
+import { createSpriteGenScene } from './features/demos/spriteGenScene';
+import { createTakoScene } from './features/demos/takoScene';
+import { createUnetScene } from './features/demos/unetScene';
+import { createXdpScene } from './features/demos/xdpScene';
 import { type DeckProgress, mountTopology } from './features/topology/mountTopology';
 
 /** Height of the sticky header; sections stop this far below the top of the viewport. */
 const NAV_OFFSET_PX = 56;
+
+/**
+ * The deck the booster deals from. On the dev server, `?cards=id,id` narrows it to those cards,
+ * so a pack holds exactly the ones whose art is being worked on.
+ */
+function dealtDeck(deck: readonly ProjectCardData[]): readonly ProjectCardData[] {
+  if (!import.meta.env.DEV) {
+    return deck;
+  }
+  const wanted = new URLSearchParams(window.location.search).get('cards')?.split(',') ?? [];
+  const chosen = deck.filter((card) => wanted.includes(card.id));
+  return chosen.length > 0 ? chosen : deck;
+}
 
 function esc(value: string): string {
   return value
@@ -254,30 +265,30 @@ export function mountApp(container: HTMLElement): () => void {
   }
 
   const registry = createDemoRegistry();
-  // Common demos
-  registry.register('gpt-attention', createGptAttentionSurface);
-  registry.register('sprite-gen', createSpriteGenSurface);
-  registry.register('unet-seg', createUnetSegSurface);
-  registry.register('lstm-forecast', createLstmForecastSurface);
-  registry.register('rust-cpu-sim', createRustCpuSimSurface);
-  registry.register('micro-bench', createMicroBenchSurface);
-  registry.register('xdp-filter', createXdpFilterSurface);
-  registry.register('ptcg-lab', createPtcgLabSurface);
-  registry.register('ogj-tako', createOgjTakoSurface);
-  // Rare demos
-  registry.register('knode-hub', createKnodeHubSurface);
-  registry.register('minicpu', createMinicpuSurface);
-  registry.register('memviz-ebpf', createMemvizEbpfSurface);
-  registry.register('ptcg-cv', createPtcgCvSurface);
-  // Ultra Rare demos
-  registry.register('delamain-pipeline', createDelamainPipelineSurface);
-  registry.register('pipeline-city', createPipelineCitySurface);
-  registry.register('make-robot', createMakeRobotSurface);
+  // Common cards
+  registry.register('gpt-attention', createGptScene);
+  registry.register('sprite-gen', createSpriteGenScene);
+  registry.register('unet-seg', createUnetScene);
+  registry.register('lstm-forecast', createLstmScene);
+  registry.register('rust-cpu-sim', createRustCpuScene);
+  registry.register('micro-bench', createMicroBenchScene);
+  registry.register('xdp-filter', createXdpScene);
+  registry.register('ptcg-lab', createPtcgLabScene);
+  registry.register('ogj-tako', createTakoScene);
+  // Rare cards
+  registry.register('knode-hub', createKnodeHubScene);
+  registry.register('minicpu', createMiniCpuScene);
+  registry.register('memviz-ebpf', createMemVizScene);
+  registry.register('ptcg-cv', createPtcgVisionScene);
+  // Ultra Rare cards
+  registry.register('delamain-pipeline', createDelamainScene);
+  registry.register('pipeline-city', createPipelineCityScene);
+  registry.register('make-robot', createRobotScene);
 
   const boosterRoot = container.querySelector<HTMLElement>('[data-booster-root]');
   if (boosterRoot) {
     cleanups.push(
-      mountBooster(boosterRoot, INITIAL_PROJECT_DECK, registry, {
+      mountBooster(boosterRoot, dealtDeck(INITIAL_PROJECT_DECK), registry, {
         onCollectionChange: (progress) => {
           deckProgress = progress;
         },

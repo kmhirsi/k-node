@@ -37,6 +37,21 @@ describe('renderScale', () => {
     expect([...seen]).toEqual([2]);
   });
 
+  it('rests while frames are fast, and not while it has slowness to look into', () => {
+    const governor = createRenderScaleGovernor(2, 1);
+    run(governor, () => 16.7, 3);
+    expect(governor.resting).toBe(true);
+    // A first slow window, then the test it leads to
+    run(governor, () => 33.4, 1);
+    expect(governor.resting).toBe(false);
+    run(governor, () => 33.4, 1.5);
+    expect(governor.resting).toBe(false);
+    // Slow whatever the ratio: the tests end and the frames are left to other governors
+    run(governor, () => 33.4, 30);
+    expect(governor.resting).toBe(true);
+    expect(governor.scale).toBe(2);
+  });
+
   it('treats 60 fps on a 120 Hz screen as fast enough', () => {
     const governor = createRenderScaleGovernor(2, 1);
     const seen = run(governor, (_scale, atMs) => (atMs < 5000 ? 8.3 : 16.7), 25);
