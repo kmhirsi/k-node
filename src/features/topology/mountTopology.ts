@@ -9,7 +9,12 @@ import {
   detectOriginIndexFromTimeZone,
   solveMazeRoute,
 } from './internetMaze';
-import { type ProjectedNode, hitTestNode, projectTopology } from './projection';
+import {
+  type ProjectedNode,
+  type ProjectionView,
+  hitTestNode,
+  projectTopology,
+} from './projection';
 
 interface AmbientPacket {
   a: string;
@@ -25,9 +30,52 @@ interface Ripple {
 
 type NavPhase = 'search' | 'lock' | 'steady';
 
+type Projected = ProjectedNode<MazeNode>;
+type Segment = readonly [Projected, Projected];
+
+interface LabelBox {
+  readonly x: number;
+  readonly y: number;
+  readonly w: number;
+  readonly h: number;
+}
+
+interface Orb {
+  readonly id: string;
+  readonly x: number;
+  readonly y: number;
+  readonly r: number;
+}
+
+interface PendingLabel {
+  readonly orb: Orb;
+  readonly text: string;
+  readonly color: string;
+  readonly weight: number;
+  readonly priority: number;
+}
+
+export interface DeckProgress {
+  readonly discovered: number;
+  readonly total: number;
+}
+
 export interface TopologyOptions {
   readonly onOpenUrl?: (url: string) => void;
+  /** Called when the visitor picks the Project Deck node on the canvas. */
+  readonly onOpenDeck?: () => void;
+  /** Live Project Deck collection progress, shown on the deck node. */
+  readonly getDeckProgress?: () => DeckProgress;
 }
+
+const INK = '#f1f4f5';
+const TEAL = '#2dd4bf';
+const CANVAS_BG = '#0a0c0d';
+const ORB_FILL = '#0e1316';
+const MUTED = '#85939a';
+const OUTAGE = '#f87171';
+const LABEL_FONT = '"JetBrains Mono", ui-monospace, monospace';
+const LABEL_H = 14;
 
 function escapeHtml(text: string): string {
   return text
@@ -35,6 +83,19 @@ function escapeHtml(text: string): string {
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;')
     .replaceAll('"', '&quot;');
+}
+
+function pad2(value: number): string {
+  return String(value).padStart(2, '0');
+}
+
+/** Leaves hang off the edge node: the public apps and the Project Deck. */
+function isLeaf(node: MazeNode): boolean {
+  return node.kind === 'app' || node.kind === 'deck';
+}
+
+function clamp(value: number, min: number, max: number): number {
+  return Math.max(min, Math.min(max, value));
 }
 
 function preloadServiceLogos(): Map<ServiceIconId, HTMLImageElement> {
@@ -75,6 +136,14 @@ function detectTransportLabel(): string {
   return 'TLS 1.3';
 }
 
+function prefersReducedMotion(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  );
+}
+
 function measureEdgeRttMs(onMeasured: (ms: number) => void): () => void {
   if (
     typeof window === 'undefined' ||
@@ -107,17 +176,20 @@ function measureEdgeRttMs(onMeasured: (ms: number) => void): () => void {
 
 function renderNodeGlyphHtml(node: MazeNode): string {
   if (node.icon) {
-    return renderServiceLogo(node.icon, 'w-5 h-5');
+    return renderServiceLogo(node.icon, 'w-4 h-4');
+  }
+  if (node.kind === 'deck') {
+    return '<span class="inline-block w-[10px] h-[14px] rounded-[2px] border-[1.5px] border-[#f1f4f5] -rotate-6" aria-hidden="true"></span>';
   }
   if (node.kind === 'you') {
-    return '<span class="inline-block w-3.5 h-3.5 rounded-full border-2 border-[#f1f4f5] bg-[#111517]" aria-hidden="true"></span>';
+    return '<span class="ring-node" aria-hidden="true"></span>';
   }
-  return '<span class="inline-block w-3 h-3 rounded-full border border-[#2dd4bf] bg-[#0c181c]" aria-hidden="true"></span>';
+  return '<span class="ring-node" data-state="dim" aria-hidden="true"></span>';
 }
 
-function drawEdgeBand(
+function drawSegments(
   targetCtx: CanvasRenderingContext2D,
-  segments: ReadonlyArray<readonly [ProjectedNode<MazeNode>, ProjectedNode<MazeNode>]>,
+  segments: readonly Segment[],
   strokeStyle: string,
   lineWidth: number,
 ): void {
@@ -132,6 +204,110 @@ function drawEdgeBand(
     targetCtx.lineTo(pb.screenX, pb.screenY);
   }
   targetCtx.stroke();
+}
+
+function traceRoundedRect(
+  targetCtx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  targetCtx.beginPath();
+  targetCtx.moveTo(x + r, y);
+  targetCtx.arcTo(x + w, y, x + w, y + h, r);
+  targetCtx.arcTo(x + w, y + h, x, y + h, r);
+  targetCtx.arcTo(x, y + h, x, y, r);
+  targetCtx.arcTo(x, y, x + w, y, r);
+  targetCtx.closePath();
+}
+
+/** Two stacked cards: the Project Deck node reads as a deck, not as another host. */
+function drawDeckGlyph(
+  targetCtx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  r: number,
+  stroke: string,
+  lineWidth: number,
+): void {
+  const w = r * 1.22;
+  const h = w * 1.4;
+  const layers: ReadonlyArray<readonly [number, number]> = [
+    [0.26, 0.5],
+    [-0.1, 1],
+  ];
+  for (const [angle, alpha] of layers) {
+    targetCtx.save();
+    targetCtx.translate(x, y);
+    targetCtx.rotate(angle);
+    targetCtx.globalAlpha = alpha;
+    traceRoundedRect(targetCtx, -w / 2, -h / 2, w, h, w * 0.16);
+    targetCtx.fillStyle = ORB_FILL;
+    targetCtx.fill();
+    targetCtx.strokeStyle = stroke;
+    targetCtx.lineWidth = lineWidth;
+    targetCtx.stroke();
+    targetCtx.restore();
+  }
+  targetCtx.save();
+  targetCtx.translate(x, y);
+  targetCtx.rotate(-0.1);
+  targetCtx.fillStyle = TEAL;
+  targetCtx.beginPath();
+  targetCtx.arc(0, 0, Math.max(1.6, w * 0.13), 0, Math.PI * 2);
+  targetCtx.fill();
+  targetCtx.restore();
+}
+
+function boxesOverlap(a: LabelBox, b: LabelBox): boolean {
+  return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
+}
+
+function boxHitsOrb(box: LabelBox, orb: Orb): boolean {
+  const nearestX = clamp(orb.x, box.x, box.x + box.w);
+  const nearestY = clamp(orb.y, box.y, box.y + box.h);
+  return Math.hypot(orb.x - nearestX, orb.y - nearestY) < orb.r + 2;
+}
+
+/**
+ * Picks a spot for a node label: above, below, right, then left of its orb, kept inside the canvas
+ * and clear of labels already placed and of the other labelled orbs. On a narrow phone canvas the
+ * hub and its leaves sit close together, so a fixed "above" position makes the labels collide.
+ */
+function placeLabel(
+  orb: Orb,
+  textWidth: number,
+  bounds: { readonly width: number; readonly height: number },
+  taken: readonly LabelBox[],
+  orbs: readonly Orb[],
+  sideFirst: boolean,
+): LabelBox {
+  const gap = 7;
+  const above: readonly [number, number] = [orb.x - textWidth / 2, orb.y - orb.r - gap - LABEL_H];
+  const below: readonly [number, number] = [orb.x - textWidth / 2, orb.y + orb.r + gap];
+  const right: readonly [number, number] = [orb.x + orb.r + gap, orb.y - LABEL_H / 2];
+  const left: readonly [number, number] = [orb.x - orb.r - gap - textWidth, orb.y - LABEL_H / 2];
+  // When the route runs down the screen (phones) the free room is beside a node, not above it.
+  const candidates = sideFirst ? [right, left, above, below] : [above, below, right, left];
+  let fallback: LabelBox | null = null;
+  for (const [cx, cy] of candidates) {
+    const box: LabelBox = {
+      x: clamp(cx, 6, Math.max(6, bounds.width - 6 - textWidth)),
+      y: clamp(cy, 6, Math.max(6, bounds.height - 6 - LABEL_H)),
+      w: textWidth,
+      h: LABEL_H,
+    };
+    fallback ??= box;
+    const blocked =
+      taken.some((other) => boxesOverlap(box, other)) ||
+      orbs.some((other) => boxHitsOrb(box, other));
+    if (!blocked) {
+      return box;
+    }
+  }
+  return fallback ?? { x: orb.x, y: orb.y, w: textWidth, h: LABEL_H };
 }
 
 export function mountTopology(
@@ -152,6 +328,8 @@ export function mountTopology(
     ((url: string): void => {
       window.open(url, '_blank', 'noopener,noreferrer');
     });
+  const deckProgress = (): DeckProgress =>
+    options.getDeckProgress?.() ?? { discovered: 0, total: 0 };
 
   let originIdx = detectOriginIndexFromTimeZone(detectBrowserTimeZone());
   const detectedOriginIdx = originIdx;
@@ -159,59 +337,51 @@ export function mountTopology(
   let targetId = initialCore.id;
   const disabledHops = new Set<string>();
   const transportLabel = detectTransportLabel();
+  const reduceMotion = prefersReducedMotion();
   let realEdgeRttMs: number | null = null;
 
+  /*
+   * No frame, toolbar or pills: the canvas is the hero's backdrop on wide screens and a plain band
+   * on narrow ones, and every annotation is type set straight onto the page.
+   */
   container.innerHTML = `
-    <div class="relative rounded-md border border-[#232c30] bg-[#111517] overflow-hidden">
-      <div class="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-[#232c30] font-mono text-xs bg-[#0d1113]">
-        <div class="flex items-center gap-2.5">
-          ${renderServiceLogo('knode', 'w-4 h-4')}
-          <span class="text-[#f1f4f5] font-medium">k-node topology</span>
-          <span class="hidden xl:inline text-[#85939a]">· Drag to orbit · Click glowing hops to reroute</span>
+    <div class="relative h-[460px] lg:absolute lg:inset-0 lg:h-auto">
+      <canvas data-topo-canvas class="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing touch-pan-y"></canvas>
+    </div>
+
+    <div class="shell relative lg:absolute lg:inset-0 pointer-events-none flex flex-col lg:justify-between gap-8 pt-4 pb-10 lg:py-10">
+      <div class="w-full font-mono text-[11px] leading-[18px]">
+        <div class="flex flex-wrap items-baseline justify-between lg:justify-end gap-x-5 gap-y-1">
+          <span data-topo-status class="uppercase tracking-[0.08em] text-[#2dd4bf]"></span>
+          <span data-topo-metrics class="order-last lg:order-none basis-full lg:basis-auto text-[#c5cfd4] tabular-nums"></span>
+          <button type="button" data-topo-navigate class="text-btn pointer-events-auto uppercase tracking-[0.08em]">
+            Retrace
+          </button>
         </div>
-        <div class="flex items-center gap-2">
+        <div data-topo-route class="trace mt-3 lg:mt-5"></div>
+      </div>
+
+      <div class="w-full lg:w-[24rem] lg:self-end border-t border-[#232c30] pt-3">
+        <div class="flex items-center gap-2.5 font-mono text-[11px] leading-[18px]">
+          <span data-topo-icon class="inline-flex items-center shrink-0"></span>
+          <span data-topo-badge class="text-[#2dd4bf] font-semibold tracking-[0.08em]"></span>
+        </div>
+        <div data-topo-title class="mt-1.5 text-[15px] leading-snug font-medium text-[#f1f4f5]"></div>
+        <p data-topo-desc class="mt-1 min-h-[4.25rem] text-sm text-[#c5cfd4] leading-relaxed"></p>
+        <div class="mt-2 flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 font-mono text-[11px] leading-[18px]">
+          <div data-topo-action class="pointer-events-auto min-w-0"></div>
           <button
             type="button"
             data-topo-origin
-            class="px-2.5 py-1 rounded border border-[#232c30] bg-[#111517] text-[#c5cfd4] hover:border-[#2dd4bf] hover:text-[#f1f4f5] transition cursor-pointer"
-            title="Move visitor node to another internet region"
+            class="text-btn pointer-events-auto"
+            title="Move the visitor node to another region"
           >
-            Origin: ${escapeHtml(maze.origin.code)}
-          </button>
-          <button
-            type="button"
-            data-topo-navigate
-            class="px-2.5 py-1 rounded border border-[#14b8a6]/70 bg-[#14b8a6]/12 text-[#2dd4bf] hover:bg-[#14b8a6]/22 transition cursor-pointer font-medium"
-          >
-            Navigate
+            origin ${escapeHtml(maze.origin.code)}
           </button>
         </div>
-      </div>
-
-      <div class="relative h-[340px] sm:h-[460px] lg:h-[520px] xl:h-[580px] 2xl:h-[660px] w-full bg-[#0a0d0f]">
-        <canvas data-topo-canvas class="absolute inset-0 w-full h-full cursor-grab active:cursor-grabbing touch-pan-y"></canvas>
-        <div
-          data-topo-status
-          class="pointer-events-none absolute top-3 left-3 sm:left-4 font-mono text-[11px] sm:text-xs text-[#2dd4bf] bg-[#0a0d0f]/85 px-2.5 py-1 rounded border border-[#232c30]"
-        ></div>
-        <div
-          data-topo-metrics
-          class="pointer-events-none absolute top-3 right-3 sm:right-4 font-mono text-[11px] sm:text-xs text-[#85939a] bg-[#0a0d0f]/85 px-2.5 py-1 rounded border border-[#232c30]"
-        ></div>
-      </div>
-
-      <div class="px-4 sm:px-5 py-4 border-t border-[#232c30] bg-[#111517] space-y-1.5">
-        <div class="flex flex-wrap items-center justify-between gap-2 font-mono text-xs">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <span data-topo-icon class="inline-flex items-center shrink-0"></span>
-            <span data-topo-badge class="text-[#2dd4bf] font-semibold tracking-wide shrink-0"></span>
-            <span class="text-[#232c30]">·</span>
-            <span data-topo-title class="text-[#f1f4f5] font-medium text-xs sm:text-sm truncate"></span>
-          </div>
-          <div data-topo-action class="shrink-0"></div>
+        <div class="mt-3 hidden lg:block font-mono text-[11px] leading-[18px] text-[#85939a]">
+          Drag to orbit · pick a lit hop to cut it
         </div>
-        <p data-topo-desc class="text-xs sm:text-sm text-[#c5cfd4] leading-relaxed"></p>
-        <div data-topo-route class="font-mono text-[11px] sm:text-xs text-[#85939a] truncate pt-0.5"></div>
       </div>
     </div>
   `;
@@ -231,21 +401,70 @@ export function mountTopology(
 
   let activeId = initialCore.id;
   let hoveredId: string | null = null;
+  // The scene rests at the yaw the visitor left it at and only sways around it, so the route keeps
+  // reading left (you) to right (k-node) instead of spinning away.
+  let restYaw = 0.28;
+  let restPitch = 0.18;
   let yaw = 0.28;
   let pitch = 0.18;
-  let targetYaw = 0.28;
-  let targetPitch = 0.18;
+  let swayClock = 0;
   let dragging = false;
   let dragDistance = 0;
   let lastX = 0;
   let lastY = 0;
   let width = 760;
   let height = 520;
-  let lastProjected: Array<ProjectedNode<MazeNode>> = projectTopology(
-    maze.nodes,
-    { width, height },
-    { yaw, pitch },
-  );
+  // False until the canvas has a real layout box (always false in jsdom): the scene then keeps the
+  // classic centred framing instead of the hero framing.
+  let measured = false;
+  let view: ProjectionView = {};
+  let sceneScale = 1;
+  // Phones frame the scene a quarter turn round: the route runs from the visitor at the top down
+  // to k-node and the Project Deck, towards the section it leads to.
+  let portrait = false;
+
+  function computeView(): void {
+    const base = clamp(Math.min(width / 500, height / 320), 0.68, 1.85);
+    portrait = measured && width < 640;
+    if (!measured) {
+      view = {};
+      sceneScale = base;
+      return;
+    }
+    if (portrait) {
+      const desired = clamp(Math.min(width / 300, height / 410), 0.6, 2);
+      view = { centerX: 0.5, centerY: 0.5, zoom: desired / base, portrait: true };
+      sceneScale = desired;
+      return;
+    }
+    if (width < 1024) {
+      const desired = clamp(Math.min(width / 440, height / 290), 0.6, 2.8);
+      view = { zoom: desired / base };
+      sceneScale = desired;
+      return;
+    }
+    // Wide screens: the name owns the lower left of the hero, the route line map runs along the
+    // top and the node caption sits bottom right, so the mesh is framed in what is left over.
+    const stripBottom = 150;
+    const captionTop = height - 215;
+    const desired = clamp(
+      Math.min((width * 0.7) / 407, (captionTop - stripBottom) / 150),
+      0.9,
+      3.2,
+    );
+    view = {
+      centerX: 0.6,
+      centerY: (stripBottom + captionTop) / 2 / height,
+      zoom: desired / base,
+    };
+    sceneScale = desired;
+  }
+
+  function project(): Projected[] {
+    return projectTopology(maze.nodes, { width, height }, { yaw, pitch }, view);
+  }
+
+  let lastProjected: Projected[] = project();
 
   // Maze navigation & animation state
   let activePath: readonly string[] = [];
@@ -256,6 +475,8 @@ export function mountTopology(
   let lockSegIdx = 0;
   let lockSegT = 0;
   let lockedHops = 0;
+  let traceRows: HTMLElement[] = [];
+  let traceLit = -1;
   const edgeFlashes = new Map<string, number>();
   const nodeFlashes = new Map<string, number>();
   const ripples: Ripple[] = [];
@@ -264,7 +485,7 @@ export function mountTopology(
 
   function seedAmbientPackets(): void {
     const cloudEdges = maze.edges.filter((edge) => !edge.isPublicLeaf);
-    if (cloudEdges.length === 0) {
+    if (cloudEdges.length === 0 || reduceMotion) {
       ambientPackets = [];
       return;
     }
@@ -280,24 +501,86 @@ export function mountTopology(
     });
   }
 
-  function updateMetricsBadge(): void {
+  function isEdgeRttMeasured(): boolean {
+    return realEdgeRttMs !== null && originIdx === detectedOriginIdx;
+  }
+
+  function routeRttMs(): number {
+    const hops = Math.max(1, activePath.length - 1);
+    if (realEdgeRttMs !== null && originIdx === detectedOriginIdx) {
+      return realEdgeRttMs;
+    }
+    return maze.origin.baseRttMs + hops * 2 + (targetId !== coreId ? 2 : 0);
+  }
+
+  function updateMetrics(): void {
     if (!metricsEl) {
       return;
     }
     const hops = Math.max(1, activePath.length - 1);
-    const useMeasured = realEdgeRttMs !== null && originIdx === detectedOriginIdx;
-    const displayRtt = useMeasured
-      ? realEdgeRttMs
-      : maze.origin.baseRttMs + hops * 2 + (targetId !== 'core' ? 2 : 0);
-    metricsEl.textContent = `${maze.nodes.length} nodes · ${hops} hops · ${displayRtt} ms · ${transportLabel}`;
+    // The transit hops are a drawing, not a real traceroute. Only the edge round trip is timed.
+    const rtt = `${routeRttMs()} ms ${isEdgeRttMeasured() ? 'measured' : 'estimated'}`;
+    metricsEl.textContent = `${hops} simulated hops · ${rtt} · ${transportLabel}`;
   }
 
-  function updateRouteStrip(): void {
+  /** How many rows of the readout are confirmed: the visitor alone while probing, then hop by hop. */
+  function litHopCount(): number {
+    if (navPhase === 'steady') {
+      return activePath.length - 1;
+    }
+    return navPhase === 'lock' ? lockedHops : 0;
+  }
+
+  function syncTrace(): void {
+    const lit = litHopCount();
+    if (lit === traceLit) {
+      return;
+    }
+    traceLit = lit;
+    const lastIdx = traceRows.length - 1;
+    traceRows.forEach((row, idx) => {
+      if (idx > lit) {
+        row.dataset['state'] = 'pending';
+      } else {
+        row.dataset['state'] = idx === lastIdx && navPhase === 'steady' ? 'last' : 'done';
+      }
+      row.dataset['link'] = idx < lit ? 'lit' : 'idle';
+    });
+  }
+
+  function syncTraceActive(): void {
+    traceRows.forEach((row, idx) => {
+      row.dataset['active'] = String(activePath[idx] === activeId);
+    });
+  }
+
+  /**
+   * Readout of the solved route: one entry per hop, confirmed as the route locks on the canvas.
+   * CSS lays it out as a list on phones and as a line map on wide screens.
+   */
+  function renderTrace(): void {
     if (!routeEl) {
       return;
     }
-    const names = activePath.map((id) => maze.byId.get(id)?.label ?? id);
-    routeEl.textContent = `route: ${names.join(' → ')}`;
+    const lastIdx = Math.max(1, activePath.length - 1);
+    const total = routeRttMs();
+    routeEl.innerHTML = activePath
+      .map((id, idx) => {
+        const label = maze.byId.get(id)?.label ?? id;
+        const rtt = idx === 0 ? '—' : `${Math.max(1, Math.round((total * idx) / lastIdx))} ms`;
+        return `<div class="trace-hop" data-state="pending"><span class="ring-node"></span><span class="trace-idx">${pad2(idx)}</span><span class="trace-label">${escapeHtml(label)}</span><span class="trace-ms">${rtt}</span></div>`;
+      })
+      .join('');
+    traceRows = Array.from(routeEl.querySelectorAll<HTMLElement>('.trace-hop'));
+    traceLit = -1;
+    syncTrace();
+    syncTraceActive();
+  }
+
+  function setStatus(text: string): void {
+    if (statusEl) {
+      statusEl.textContent = text;
+    }
   }
 
   function selectNode(id: string): void {
@@ -306,6 +589,7 @@ export function mountTopology(
       return;
     }
     activeId = found.id;
+    syncTraceActive();
     const hopIndex = activePath.indexOf(found.id);
     const isTransitHop = found.kind === 'cloud' && hopIndex > 0;
     const isOffline = disabledHops.has(found.id);
@@ -317,7 +601,7 @@ export function mountTopology(
       if (isOffline) {
         badgeEl.textContent = 'NODE // OFFLINE';
       } else if (isTransitHop) {
-        badgeEl.textContent = `HOP ${String(hopIndex).padStart(2, '0')} // ACTIVE`;
+        badgeEl.textContent = `HOP ${pad2(hopIndex)} // ACTIVE`;
       } else {
         badgeEl.textContent = found.badge;
       }
@@ -330,11 +614,20 @@ export function mountTopology(
     }
     if (actionEl) {
       if (found.publicUrl && found.publicLabel) {
-        actionEl.innerHTML = `<a href="${escapeHtml(found.publicUrl)}" target="_blank" rel="noreferrer" class="text-[#2dd4bf] hover:text-[#f1f4f5] hover:underline">${escapeHtml(found.publicLabel)}</a>`;
+        actionEl.innerHTML = `<a href="${escapeHtml(found.publicUrl)}" target="_blank" rel="noreferrer" class="text-btn !text-[#2dd4bf]">${escapeHtml(found.publicLabel)}</a>`;
+      } else if (found.kind === 'deck') {
+        const progress = deckProgress();
+        const pulled =
+          progress.total > 0
+            ? ` · ${pad2(progress.discovered)} / ${pad2(progress.total)} pulled`
+            : '';
+        actionEl.innerHTML = `<a href="#projects" class="text-btn !text-[#2dd4bf]">Open a pack ↓</a><span class="text-[#85939a]">${pulled}</span>`;
       } else if (isOffline) {
-        actionEl.innerHTML = '<span class="text-[#f87171]">Outage · Click to restore</span>';
+        actionEl.innerHTML =
+          '<span class="text-[#f87171]">Outage · pick it again to restore</span>';
       } else if (isTransitHop) {
-        actionEl.innerHTML = '<span class="text-[#85939a]">Click hop to simulate reroute</span>';
+        actionEl.innerHTML =
+          '<span class="text-[#85939a]">Pick this hop to cut it and force a reroute</span>';
       } else {
         actionEl.innerHTML = `<span class="text-[#85939a]">${escapeHtml(found.statusNote)}</span>`;
       }
@@ -351,8 +644,6 @@ export function mountTopology(
     exploredLog = solution.exploredEdges;
     edgeFlashes.clear();
     nodeFlashes.clear();
-    updateMetricsBadge();
-    updateRouteStrip();
 
     if (animateWave && exploredLog.length > 0) {
       navPhase = 'search';
@@ -361,16 +652,14 @@ export function mountTopology(
       lockSegT = 0;
       lockedHops = 0;
       ripples.push({ nodeId: 'you', age: 0 });
-      if (statusEl) {
-        statusEl.textContent = `NAVIGATING MAZE (${exploredLog.length} probes)...`;
-      }
+      setStatus(`Probing · ${exploredLog.length} links`);
     } else {
       navPhase = 'steady';
       lockedHops = Math.max(0, activePath.length - 1);
-      if (statusEl) {
-        statusEl.textContent = `CONNECTED · ${lockedHops} HOPS`;
-      }
+      setStatus('Route locked');
     }
+    updateMetrics();
+    renderTrace();
   }
 
   function setRouteTarget(nextTargetId: string, animateWave: boolean): void {
@@ -387,7 +676,8 @@ export function mountTopology(
 
   const abortRttProbe = measureEdgeRttMs((ms) => {
     realEdgeRttMs = ms;
-    updateMetricsBadge();
+    updateMetrics();
+    renderTrace();
   });
 
   let ctx: CanvasRenderingContext2D | null = null;
@@ -403,6 +693,7 @@ export function mountTopology(
     }
     const parentRect = canvas.parentElement?.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    measured = Boolean(parentRect && parentRect.width > 0 && parentRect.height > 0);
     width = parentRect && parentRect.width > 0 ? parentRect.width : 760;
     height = parentRect && parentRect.height > 0 ? parentRect.height : 520;
     if (ctx) {
@@ -410,7 +701,8 @@ export function mountTopology(
       canvas.height = Math.floor(height * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     }
-    lastProjected = projectTopology(maze.nodes, { width, height }, { yaw, pitch });
+    computeView();
+    lastProjected = project();
   }
 
   const hitPadForNode = (node: MazeNode): number => {
@@ -418,6 +710,38 @@ export function mountTopology(
       return 14;
     }
     return 7;
+  };
+
+  const hitAt = (clientX: number, clientY: number): MazeNode | null => {
+    if (!canvas) {
+      return null;
+    }
+    const rect = canvas.getBoundingClientRect();
+    return hitTestNode(lastProjected, clientX - rect.left, clientY - rect.top, hitPadForNode);
+  };
+
+  const toggleHopOutage = (id: string): void => {
+    if (disabledHops.has(id)) {
+      disabledHops.delete(id);
+    } else {
+      disabledHops.add(id);
+    }
+    startNavigation(true);
+    selectNode(id);
+  };
+
+  /**
+   * Turns the scene by a drag: `across` is the horizontal drag, `along` the vertical one. In the
+   * portrait framing the picture is a quarter turn round, so the two rotation axes swap.
+   */
+  const orbitBy = (across: number, along: number): void => {
+    if (portrait) {
+      restPitch -= across;
+      restYaw = clamp(restYaw + along, -0.6, 1.16);
+    } else {
+      restYaw += across;
+      restPitch = clamp(restPitch + along, -0.88, 0.88);
+    }
   };
 
   const onMouseDown = (e: MouseEvent): void => {
@@ -436,8 +760,7 @@ export function mountTopology(
     const dx = e.clientX - lastX;
     const dy = e.clientY - lastY;
     dragDistance += Math.hypot(dx, dy);
-    targetYaw += dx * 0.007;
-    targetPitch = Math.max(-0.88, Math.min(0.88, targetPitch + dy * 0.007));
+    orbitBy(dx * 0.007, dy * 0.007);
     lastX = e.clientX;
     lastY = e.clientY;
   };
@@ -445,16 +768,10 @@ export function mountTopology(
     if (!canvas || dragging) {
       return;
     }
-    const rect = canvas.getBoundingClientRect();
-    const hit = hitTestNode(
-      lastProjected,
-      e.clientX - rect.left,
-      e.clientY - rect.top,
-      hitPadForNode,
-    );
+    const hit = hitAt(e.clientX, e.clientY);
     hoveredId = hit?.id ?? null;
     if (hit) {
-      if (hit.kind === 'app' && targetId !== hit.id) {
+      if (isLeaf(hit) && targetId !== hit.id) {
         setRouteTarget(hit.id, false);
       }
       selectNode(hit.id);
@@ -475,21 +792,17 @@ export function mountTopology(
     if (!canvas || dragDistance >= 6) {
       return;
     }
-    const rect = canvas.getBoundingClientRect();
-    const hit = hitTestNode(
-      lastProjected,
-      e.clientX - rect.left,
-      e.clientY - rect.top,
-      hitPadForNode,
-    );
+    const hit = hitAt(e.clientX, e.clientY);
     if (!hit) {
       return;
     }
-    if (hit.kind === 'app') {
+    if (isLeaf(hit)) {
       setRouteTarget(hit.id, true);
       selectNode(hit.id);
       if (hit.publicUrl) {
         openUrl(hit.publicUrl);
+      } else if (hit.kind === 'deck') {
+        options.onOpenDeck?.();
       }
       return;
     }
@@ -498,18 +811,10 @@ export function mountTopology(
       selectNode(hit.id);
       return;
     }
-    if (hit.kind === 'cloud') {
-      if (disabledHops.has(hit.id)) {
-        disabledHops.delete(hit.id);
-        startNavigation(true);
-        selectNode(hit.id);
-      } else if (activePathSet.has(hit.id)) {
-        disabledHops.add(hit.id);
-        startNavigation(true);
-        selectNode(hit.id);
-      } else {
-        selectNode(hit.id);
-      }
+    if (disabledHops.has(hit.id) || activePathSet.has(hit.id)) {
+      toggleHopOutage(hit.id);
+    } else {
+      selectNode(hit.id);
     }
   };
 
@@ -554,8 +859,7 @@ export function mountTopology(
     }
     const dx = e.clientX - lastX;
     const dy = e.clientY - lastY;
-    targetYaw += dx * 0.009;
-    targetPitch = Math.max(-0.88, Math.min(0.88, targetPitch + dy * 0.007));
+    orbitBy(dx * 0.009, dy * 0.007);
     lastX = e.clientX;
     lastY = e.clientY;
   };
@@ -570,31 +874,22 @@ export function mountTopology(
     if (canvas?.hasPointerCapture?.(e.pointerId)) {
       canvas.releasePointerCapture?.(e.pointerId);
     }
-    if (wasTap && canvas) {
-      const rect = canvas.getBoundingClientRect();
-      const hit = hitTestNode(
-        lastProjected,
-        e.clientX - rect.left,
-        e.clientY - rect.top,
-        hitPadForNode,
-      );
-      if (!hit) {
-        return;
-      }
-      if (hit.kind === 'app') {
-        setRouteTarget(hit.id, true);
-        selectNode(hit.id);
-      } else if (hit.kind === 'cloud' && (activePathSet.has(hit.id) || disabledHops.has(hit.id))) {
-        if (disabledHops.has(hit.id)) {
-          disabledHops.delete(hit.id);
-        } else {
-          disabledHops.add(hit.id);
-        }
-        startNavigation(true);
-        selectNode(hit.id);
-      } else {
-        selectNode(hit.id);
-      }
+    if (!wasTap) {
+      return;
+    }
+    const hit = hitAt(e.clientX, e.clientY);
+    if (!hit) {
+      return;
+    }
+    // A tap only routes and describes the node: the caption carries the link, so a stray touch
+    // while scrolling never opens a new tab or jumps the page.
+    if (isLeaf(hit)) {
+      setRouteTarget(hit.id, true);
+      selectNode(hit.id);
+    } else if (hit.kind === 'cloud' && (activePathSet.has(hit.id) || disabledHops.has(hit.id))) {
+      toggleHopOutage(hit.id);
+    } else {
+      selectNode(hit.id);
     }
   };
   const onPointerCancel = (e: PointerEvent): void => {
@@ -610,10 +905,10 @@ export function mountTopology(
     disabledHops.clear();
     maze = buildInternetMaze(nodes, edges, originIdx);
     if (originBtn) {
-      originBtn.textContent = `Origin: ${maze.origin.code}`;
+      originBtn.textContent = `origin ${maze.origin.code}`;
     }
     seedAmbientPackets();
-    lastProjected = projectTopology(maze.nodes, { width, height }, { yaw, pitch });
+    lastProjected = project();
     startNavigation(true);
     selectNode('you');
   };
@@ -636,6 +931,13 @@ export function mountTopology(
   window.addEventListener('mousemove', onWindowMove);
   window.addEventListener('resize', resize);
 
+  // The hero's height follows its text, so the canvas box can change without a window resize.
+  let sizeObserver: ResizeObserver | null = null;
+  if (typeof ResizeObserver !== 'undefined' && canvas?.parentElement) {
+    sizeObserver = new ResizeObserver(resize);
+    sizeObserver.observe(canvas.parentElement);
+  }
+
   resize();
 
   let rafId = 0;
@@ -644,18 +946,7 @@ export function mountTopology(
   let running = false;
   let tClock = 0;
 
-  function render(): void {
-    if (!ctx) {
-      return;
-    }
-    tClock += 0.016;
-    if (!dragging && hoveredId === null) {
-      targetYaw += 0.0016;
-    }
-    yaw += (targetYaw - yaw) * 0.08;
-    pitch += (targetPitch - pitch) * 0.08;
-
-    // Advance 2-phase maze navigation (search flood -> corridor lock-in -> steady stream)
+  function advanceNavigation(): void {
     if (navPhase === 'search') {
       const stepRate = Math.max(4, Math.ceil(exploredLog.length / 38));
       for (let k = 0; k < stepRate && searchCursor < exploredLog.length; k += 1) {
@@ -671,9 +962,7 @@ export function mountTopology(
         lockSegIdx = 0;
         lockSegT = 0;
         lockedHops = 0;
-        if (statusEl) {
-          statusEl.textContent = 'LOCKING PATH...';
-        }
+        setStatus('Locking route');
       }
     } else if (navPhase === 'lock') {
       lockSegT += 0.14;
@@ -688,12 +977,11 @@ export function mountTopology(
         if (lockSegIdx >= activePath.length - 1) {
           navPhase = 'steady';
           lockedHops = Math.max(0, activePath.length - 1);
-          if (statusEl) {
-            statusEl.textContent = `CONNECTED · ${lockedHops} HOPS`;
-          }
+          setStatus('Route locked');
         }
       }
     }
+    syncTrace();
 
     for (const [key, intensity] of edgeFlashes.entries()) {
       const next = intensity - 0.026;
@@ -711,19 +999,36 @@ export function mountTopology(
         nodeFlashes.set(key, next);
       }
     }
+  }
+
+  function render(): void {
+    if (!ctx) {
+      return;
+    }
+    tClock += 0.016;
+    if (!dragging && hoveredId === null && !reduceMotion) {
+      swayClock += 0.016;
+    }
+    const sway = Math.sin(swayClock * 0.21) * 0.2;
+    yaw += (restYaw + (portrait ? 0 : sway) - yaw) * 0.08;
+    pitch += (restPitch + (portrait ? sway : 0) - pitch) * 0.08;
+
+    advanceNavigation();
 
     ctx.clearRect(0, 0, width, height);
 
-    lastProjected = projectTopology(maze.nodes, { width, height }, { yaw, pitch });
-    const byId = new Map<string, ProjectedNode<MazeNode>>();
+    lastProjected = project();
+    const byId = new Map<string, Projected>();
     for (const p of lastProjected) {
       byId.set(p.node.id, p);
     }
+    const compact = width < 640;
 
-    // 1. Depth-banded background labyrinth edges
-    const farEdges: Array<readonly [ProjectedNode<MazeNode>, ProjectedNode<MazeNode>]> = [];
-    const midEdges: Array<readonly [ProjectedNode<MazeNode>, ProjectedNode<MazeNode>]> = [];
-    const nearEdges: Array<readonly [ProjectedNode<MazeNode>, ProjectedNode<MazeNode>]> = [];
+    // 1. Mesh links, banded by depth so the labyrinth reads as a volume
+    const farEdges: Segment[] = [];
+    const midEdges: Segment[] = [];
+    const nearEdges: Segment[] = [];
+    const leafEdges: Segment[] = [];
 
     for (const edge of maze.edges) {
       const pa = byId.get(edge.a);
@@ -731,19 +1036,25 @@ export function mountTopology(
       if (!pa || !pb) {
         continue;
       }
-      const avgDepth = (pa.depth + pb.depth) * 0.5;
-      if (edge.isPublicLeaf || avgDepth <= -35) {
+      if (edge.isPublicLeaf) {
+        leafEdges.push([pa, pb]);
+        continue;
+      }
+      const avgDepth = ((pa.depth + pb.depth) * 0.5) / sceneScale;
+      if (avgDepth <= -24) {
         nearEdges.push([pa, pb]);
-      } else if (avgDepth > 45) {
+      } else if (avgDepth > 30) {
         farEdges.push([pa, pb]);
       } else {
         midEdges.push([pa, pb]);
       }
     }
 
-    drawEdgeBand(ctx, farEdges, 'rgba(133, 147, 154, 0.08)', 0.75);
-    drawEdgeBand(ctx, midEdges, 'rgba(133, 147, 154, 0.16)', 0.9);
-    drawEdgeBand(ctx, nearEdges, 'rgba(148, 163, 184, 0.26)', 1.05);
+    drawSegments(ctx, farEdges, 'rgba(133, 147, 154, 0.09)', 0.75);
+    drawSegments(ctx, midEdges, 'rgba(133, 147, 154, 0.17)', 0.9);
+    drawSegments(ctx, nearEdges, 'rgba(160, 174, 181, 0.3)', 1);
+    // What the hub serves hangs off it on plain white links, as in the K2.4 mark.
+    drawSegments(ctx, leafEdges, 'rgba(241, 244, 245, 0.34)', 1.1);
 
     // 2. Search wavefront flashes exploring dead ends
     for (const [key, intensity] of edgeFlashes.entries()) {
@@ -756,7 +1067,7 @@ export function mountTopology(
       if (!pa || !pb) {
         continue;
       }
-      ctx.strokeStyle = `rgba(45, 212, 191, ${(intensity * 0.42).toFixed(3)})`;
+      ctx.strokeStyle = `rgba(45, 212, 191, ${(intensity * 0.5).toFixed(3)})`;
       ctx.lineWidth = 1.3;
       ctx.beginPath();
       ctx.moveTo(pa.screenX, pa.screenY);
@@ -764,8 +1075,8 @@ export function mountTopology(
       ctx.stroke();
     }
 
-    // 3. Ambient internet traffic drifting through side corridors
-    ctx.fillStyle = 'rgba(148, 163, 184, 0.42)';
+    // 3. Ambient traffic drifting through side corridors
+    ctx.fillStyle = 'rgba(160, 174, 181, 0.5)';
     const edgeCount = maze.edges.length;
     for (let i = 0; i < ambientPackets.length; i += 1) {
       const pk = ambientPackets[i];
@@ -789,41 +1100,27 @@ export function mountTopology(
       const px = pa.screenX + (pb.screenX - pa.screenX) * pk.t;
       const py = pa.screenY + (pb.screenY - pa.screenY) * pk.t;
       ctx.beginPath();
-      ctx.arc(px, py, 1.3, 0, Math.PI * 2);
+      ctx.arc(px, py, 1.2, 0, Math.PI * 2);
       ctx.fill();
     }
 
-    // 4. Solved Ariadne's thread through the labyrinth
-    const visibleSegs =
-      navPhase === 'steady'
-        ? Math.max(0, activePath.length - 1)
-        : navPhase === 'lock'
-          ? lockedHops
-          : 0;
+    // 4. The solved route: one teal thread through the mesh
+    const visibleSegs = litHopCount();
+    const routeSegs: Segment[] = [];
     for (let i = 0; i < visibleSegs; i += 1) {
       const idA = activePath[i];
       const idB = activePath[i + 1];
       const pa = idA ? byId.get(idA) : undefined;
       const pb = idB ? byId.get(idB) : undefined;
-      if (!pa || !pb) {
-        continue;
+      if (pa && pb) {
+        routeSegs.push([pa, pb]);
       }
-      ctx.strokeStyle = 'rgba(45, 212, 191, 0.2)';
-      ctx.lineWidth = 5.4;
-      ctx.beginPath();
-      ctx.moveTo(pa.screenX, pa.screenY);
-      ctx.lineTo(pb.screenX, pb.screenY);
-      ctx.stroke();
-
-      ctx.strokeStyle = '#2dd4bf';
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(pa.screenX, pa.screenY);
-      ctx.lineTo(pb.screenX, pb.screenY);
-      ctx.stroke();
     }
+    ctx.lineCap = 'round';
+    drawSegments(ctx, routeSegs, 'rgba(45, 212, 191, 0.16)', 6);
+    drawSegments(ctx, routeSegs, TEAL, 1.9);
 
-    // Leading signal pulse during lock-in
+    // Leading signal while the route locks in
     if (navPhase === 'lock' && lockSegIdx < activePath.length - 1) {
       const idA = activePath[lockSegIdx];
       const idB = activePath[lockSegIdx + 1];
@@ -834,26 +1131,29 @@ export function mountTopology(
         const hy = pa.screenY + (pb.screenY - pa.screenY) * lockSegT;
 
         ctx.strokeStyle = '#5eead4';
-        ctx.lineWidth = 2.4;
+        ctx.lineWidth = 2.2;
         ctx.beginPath();
         ctx.moveTo(pa.screenX, pa.screenY);
         ctx.lineTo(hx, hy);
         ctx.stroke();
 
-        const headGlow = ctx.createRadialGradient(hx, hy, 1, hx, hy, 12);
-        headGlow.addColorStop(0, '#f0fdfa');
-        headGlow.addColorStop(0.45, 'rgba(45, 212, 191, 0.85)');
-        headGlow.addColorStop(1, 'rgba(45, 212, 191, 0)');
-        ctx.fillStyle = headGlow;
+        ctx.strokeStyle = 'rgba(45, 212, 191, 0.55)';
+        ctx.lineWidth = 1.2;
         ctx.beginPath();
-        ctx.arc(hx, hy, 12, 0, Math.PI * 2);
+        ctx.arc(hx, hy, 8, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.fillStyle = '#f0fdfa';
+        ctx.beginPath();
+        ctx.arc(hx, hy, 3, 0, Math.PI * 2);
         ctx.fill();
       }
     }
+    ctx.lineCap = 'butt';
 
-    // Continuous teal telemetry packets along the solved corridor
-    if (navPhase === 'steady' && activePath.length >= 2) {
+    // Packets streaming along the locked route
+    if (navPhase === 'steady' && activePath.length >= 2 && !reduceMotion) {
       const segCount = activePath.length - 1;
+      ctx.fillStyle = '#99f6e4';
       for (let s = 0; s < streamPackets.length; s += 1) {
         const prevT = streamPackets[s] ?? 0;
         const nextT = (prevT + 0.0036) % 1;
@@ -870,9 +1170,8 @@ export function mountTopology(
         }
         const px = pa.screenX + (pb.screenX - pa.screenX) * u;
         const py = pa.screenY + (pb.screenY - pa.screenY) * u;
-        ctx.fillStyle = '#99f6e4';
         ctx.beginPath();
-        ctx.arc(px, py, 2.5, 0, Math.PI * 2);
+        ctx.arc(px, py, 2.3, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -893,54 +1192,67 @@ export function mountTopology(
         continue;
       }
       const maxR = p.node.kind === 'core' ? 48 : p.node.kind === 'you' ? 36 : 18;
-      ctx.strokeStyle = `rgba(45, 212, 191, ${(1 - rp.age) * 0.78})`;
-      ctx.lineWidth = p.node.kind === 'core' ? 2.1 : 1.3;
+      ctx.strokeStyle = `rgba(45, 212, 191, ${((1 - rp.age) * 0.78).toFixed(3)})`;
+      ctx.lineWidth = p.node.kind === 'core' ? 1.8 : 1.2;
       ctx.beginPath();
       ctx.arc(p.screenX, p.screenY, p.screenRadius + rp.age * maxR, 0, Math.PI * 2);
       ctx.stroke();
     }
 
-    // 6. Nodes back-to-front
+    // 6. Nodes back-to-front. Labels are collected here and placed afterwards.
+    const orbs: Orb[] = [];
+    const labels: PendingLabel[] = [];
+    const progress = deckProgress();
+
     for (const p of lastProjected) {
       const node = p.node;
       const pathIdx = activePath.indexOf(node.id);
-      const isSolvedHop =
-        node.kind === 'cloud' &&
-        pathIdx > 0 &&
-        (navPhase === 'steady' || (navPhase === 'lock' && pathIdx <= lockedHops));
       const isSelected = node.id === activeId;
       const isHovered = node.id === hoveredId;
-      const isBlocked = disabledHops.has(node.id);
-      const flash = nodeFlashes.get(node.id) ?? 0;
 
       if (node.kind === 'cloud') {
+        const isSolvedHop = pathIdx > 0 && pathIdx <= visibleSegs;
+        const flash = nodeFlashes.get(node.id) ?? 0;
+
         if (isSolvedHop) {
-          const r = Math.max(4.8, p.screenRadius * 1.35);
-          ctx.fillStyle = '#0c181c';
+          // Route hops are the hollow white rings of the K2.4 mark.
+          const r = Math.max(4.4, p.screenRadius * 1.15);
+          const lit = isHovered || isSelected;
+          ctx.fillStyle = CANVAS_BG;
           ctx.beginPath();
           ctx.arc(p.screenX, p.screenY, r, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = isHovered || isSelected ? '#f0fdfa' : '#2dd4bf';
-          ctx.lineWidth = isHovered || isSelected ? 2.1 : 1.6;
+          ctx.strokeStyle = lit ? TEAL : INK;
+          ctx.lineWidth = lit ? 2.2 : 1.7;
           ctx.stroke();
 
-          if (isHovered || isSelected) {
-            ctx.font = '600 12px "JetBrains Mono", ui-monospace, monospace';
-            ctx.fillStyle = '#f1f4f5';
+          ctx.textBaseline = 'alphabetic';
+          if (lit) {
+            ctx.font = `600 12px ${LABEL_FONT}`;
+            ctx.fillStyle = INK;
             ctx.textAlign = 'center';
-            ctx.fillText(
-              `${String(pathIdx).padStart(2, '0')} · ${node.label}`,
-              p.screenX,
-              p.screenY - r - 8,
-            );
+            ctx.fillText(`${pad2(pathIdx)} · ${node.label}`, p.screenX, p.screenY - r - 8);
+          } else if (!compact) {
+            ctx.font = `500 10px ${LABEL_FONT}`;
+            ctx.fillStyle = MUTED;
+            ctx.textAlign = 'left';
+            ctx.fillText(pad2(pathIdx), p.screenX + r + 4, p.screenY - r - 2);
           }
-        } else if (isBlocked) {
-          ctx.fillStyle = 'rgba(248, 113, 113, 0.25)';
+        } else if (disabledHops.has(node.id)) {
+          const r = p.screenRadius + 2.4;
+          ctx.fillStyle = CANVAS_BG;
           ctx.beginPath();
-          ctx.arc(p.screenX, p.screenY, p.screenRadius + 2.2, 0, Math.PI * 2);
+          ctx.arc(p.screenX, p.screenY, r, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = '#f87171';
-          ctx.lineWidth = 1.4;
+          ctx.strokeStyle = OUTAGE;
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          const arm = r * 0.5;
+          ctx.beginPath();
+          ctx.moveTo(p.screenX - arm, p.screenY - arm);
+          ctx.lineTo(p.screenX + arm, p.screenY + arm);
+          ctx.moveTo(p.screenX + arm, p.screenY - arm);
+          ctx.lineTo(p.screenX - arm, p.screenY + arm);
           ctx.stroke();
         } else if (flash > 0.05) {
           ctx.fillStyle = `rgba(45, 212, 191, ${(0.25 + flash * 0.65).toFixed(2)})`;
@@ -948,94 +1260,108 @@ export function mountTopology(
           ctx.arc(p.screenX, p.screenY, p.screenRadius * 0.95, 0, Math.PI * 2);
           ctx.fill();
         } else {
-          const depthAlpha = Math.max(0.16, Math.min(0.62, 0.46 - p.depth / 460));
-          ctx.fillStyle = isHovered ? '#cbd5e1' : `rgba(133, 147, 154, ${depthAlpha.toFixed(2)})`;
-          ctx.beginPath();
-          ctx.arc(
-            p.screenX,
-            p.screenY,
-            isHovered ? p.screenRadius * 1.35 : p.screenRadius * 0.68,
-            0,
-            Math.PI * 2,
-          );
-          ctx.fill();
+          const depth = p.depth / sceneScale;
+          const depthAlpha = clamp(0.44 - depth / 300, 0.16, 0.72);
+          if (isHovered) {
+            ctx.fillStyle = '#cbd5e1';
+            ctx.beginPath();
+            ctx.arc(p.screenX, p.screenY, p.screenRadius * 1.35, 0, Math.PI * 2);
+            ctx.fill();
+          } else if (depth < -24) {
+            // Nearest transit nodes are drawn as small rings, the far ones as dust.
+            ctx.fillStyle = CANVAS_BG;
+            ctx.beginPath();
+            ctx.arc(p.screenX, p.screenY, p.screenRadius * 0.78, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.strokeStyle = `rgba(160, 174, 181, ${depthAlpha.toFixed(2)})`;
+            ctx.lineWidth = 1;
+            ctx.stroke();
+          } else {
+            ctx.fillStyle = `rgba(133, 147, 154, ${depthAlpha.toFixed(2)})`;
+            ctx.beginPath();
+            ctx.arc(p.screenX, p.screenY, p.screenRadius * 0.62, 0, Math.PI * 2);
+            ctx.fill();
+          }
         }
         continue;
       }
 
       if (node.kind === 'you') {
-        const orbR = isHovered ? p.screenRadius * 1.1 : p.screenRadius;
-        const pulse = 1 + Math.sin(tClock * 2.8) * 0.14;
-        const halo = ctx.createRadialGradient(
-          p.screenX,
-          p.screenY,
-          orbR * 0.4,
-          p.screenX,
-          p.screenY,
-          orbR * 2.3 * pulse,
-        );
-        halo.addColorStop(0, 'rgba(241, 244, 245, 0.24)');
-        halo.addColorStop(1, 'rgba(241, 244, 245, 0)');
-        ctx.fillStyle = halo;
+        const orbR = Math.max(7, p.screenRadius * (isHovered ? 0.74 : 0.66));
+        // A stroke-only sonar ring instead of a glow: the visitor node is where the probe starts.
+        const beat = (tClock * 0.45) % 1;
+        ctx.strokeStyle = `rgba(241, 244, 245, ${((1 - beat) * 0.3).toFixed(3)})`;
+        ctx.lineWidth = 1;
         ctx.beginPath();
-        ctx.arc(p.screenX, p.screenY, orbR * 2.3 * pulse, 0, Math.PI * 2);
-        ctx.fill();
+        ctx.arc(p.screenX, p.screenY, orbR + 3 + beat * 16, 0, Math.PI * 2);
+        ctx.stroke();
 
-        ctx.fillStyle = '#0e1316';
+        ctx.fillStyle = CANVAS_BG;
         ctx.beginPath();
         ctx.arc(p.screenX, p.screenY, orbR, 0, Math.PI * 2);
         ctx.fill();
-        ctx.strokeStyle = '#f1f4f5';
-        ctx.lineWidth = isHovered || isSelected ? 2.4 : 1.9;
+        ctx.strokeStyle = INK;
+        ctx.lineWidth = isHovered || isSelected ? 2.6 : 2.1;
         ctx.stroke();
 
-        ctx.fillStyle = '#f1f4f5';
-        ctx.beginPath();
-        ctx.arc(p.screenX, p.screenY, 3.2, 0, Math.PI * 2);
-        ctx.fill();
-
-        ctx.font = '600 12px "JetBrains Mono", ui-monospace, monospace';
-        ctx.fillStyle = '#f1f4f5';
-        ctx.textAlign = 'center';
-        ctx.fillText(node.label, p.screenX, p.screenY - orbR - 9);
+        const orb: Orb = { id: node.id, x: p.screenX, y: p.screenY, r: orbR };
+        orbs.push(orb);
+        labels.push({ orb, text: node.label, color: INK, weight: 600, priority: 2 });
         continue;
       }
 
-      // Core k-node hub & 3 public app leaves
-      const orbR = isHovered ? p.screenRadius * 1.12 : p.screenRadius;
-      const isActiveTarget = node.kind === 'core' || targetId === node.id;
-      if (isActiveTarget || isSelected || isHovered) {
-        const glowRadius = orbR * (node.kind === 'core' ? 2.4 : 2.05);
-        const glow = ctx.createRadialGradient(
+      // The k-node hub and what it serves: three public apps and the Project Deck
+      const isCore = node.kind === 'core';
+      const isActiveTarget = isCore || targetId === node.id;
+      const emphasised = isActiveTarget || isSelected || isHovered;
+      const orbR = p.screenRadius * (isHovered ? 1.1 : 1);
+      const orb: Orb = { id: node.id, x: p.screenX, y: p.screenY, r: orbR };
+      orbs.push(orb);
+
+      if (node.kind === 'deck') {
+        drawDeckGlyph(
+          ctx,
           p.screenX,
           p.screenY,
-          orbR * 0.45,
-          p.screenX,
-          p.screenY,
-          glowRadius,
+          orbR,
+          emphasised ? TEAL : INK,
+          emphasised ? 1.8 : 1.4,
         );
-        glow.addColorStop(
-          0,
-          node.kind === 'core' ? 'rgba(45, 212, 191, 0.34)' : 'rgba(45, 212, 191, 0.25)',
-        );
-        glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
-        ctx.fillStyle = glow;
-        ctx.beginPath();
-        ctx.arc(p.screenX, p.screenY, glowRadius, 0, Math.PI * 2);
-        ctx.fill();
+        const count =
+          progress.total > 0 ? ` ${pad2(progress.discovered)}/${pad2(progress.total)}` : '';
+        labels.push({
+          orb,
+          text: `${node.label}${count} ↓`,
+          color: emphasised ? INK : MUTED,
+          weight: 500,
+          priority: targetId === node.id ? 1 : 3,
+        });
+        continue;
       }
 
-      ctx.fillStyle = '#111517';
+      ctx.fillStyle = ORB_FILL;
       ctx.beginPath();
       ctx.arc(p.screenX, p.screenY, orbR, 0, Math.PI * 2);
       ctx.fill();
-
-      ctx.strokeStyle =
-        node.kind === 'core' || isActiveTarget || isSelected || isHovered ? '#2dd4bf' : '#2d393e';
-      ctx.lineWidth = node.kind === 'core' || isSelected || isHovered ? 2 : 1.35;
-      ctx.beginPath();
-      ctx.arc(p.screenX, p.screenY, orbR, 0, Math.PI * 2);
+      ctx.strokeStyle = emphasised ? TEAL : '#3a474d';
+      ctx.lineWidth = isCore ? 2.2 : emphasised ? 1.8 : 1.3;
       ctx.stroke();
+
+      if (isCore) {
+        // The one live node: a hairline halo ring with a short arc sweeping around it.
+        const haloR = orbR + 7;
+        ctx.strokeStyle = 'rgba(45, 212, 191, 0.22)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.arc(p.screenX, p.screenY, haloR, 0, Math.PI * 2);
+        ctx.stroke();
+        const sweep = reduceMotion ? -Math.PI / 2 : tClock * 0.9;
+        ctx.strokeStyle = TEAL;
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(p.screenX, p.screenY, haloR, sweep, sweep + 0.9);
+        ctx.stroke();
+      }
 
       const img = node.icon ? logoImages.get(node.icon) : undefined;
       if (img && img.complete && img.naturalWidth > 0) {
@@ -1046,16 +1372,33 @@ export function mountTopology(
         ctx.drawImage(img, p.screenX - drawW / 2, p.screenY - drawH / 2, drawW, drawH);
       }
 
-      ctx.font = '500 12px "JetBrains Mono", ui-monospace, monospace';
-      ctx.fillStyle =
-        node.kind === 'core'
-          ? '#2dd4bf'
-          : isSelected || isHovered || isActiveTarget
-            ? '#f1f4f5'
-            : '#85939a';
-      ctx.textAlign = 'center';
-      const label = node.publicUrl ? `${node.label} ↗` : node.label;
-      ctx.fillText(label, p.screenX, p.screenY - orbR - 10);
+      labels.push({
+        orb: isCore ? { ...orb, r: orbR + 7 } : orb,
+        text: node.publicUrl ? `${node.label} ↗` : node.label,
+        color: isCore ? TEAL : emphasised ? INK : MUTED,
+        weight: isCore ? 600 : 500,
+        priority: isCore ? 0 : targetId === node.id ? 1 : 3,
+      });
+    }
+
+    // 7. Labels for the visitor, the hub and its leaves, most important first
+    labels.sort((a, b) => a.priority - b.priority);
+    const taken: LabelBox[] = [];
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    for (const label of labels) {
+      ctx.font = `${label.weight} 12px ${LABEL_FONT}`;
+      const box = placeLabel(
+        label.orb,
+        ctx.measureText(label.text).width,
+        { width, height },
+        taken,
+        orbs.filter((other) => other.id !== label.orb.id),
+        portrait,
+      );
+      taken.push(box);
+      ctx.fillStyle = label.color;
+      ctx.fillText(label.text, box.x, box.y + 1);
     }
 
     if (running) {
@@ -1089,7 +1432,9 @@ export function mountTopology(
           syncLoop();
         }
       },
-      { rootMargin: '120px 0px' },
+      // Negative margin: a sliver of the hero left under the nav is not worth a redraw every frame
+      // while the visitor is working in the section below.
+      { rootMargin: '-96px 0px' },
     );
     visibilityObserver.observe(container);
   }
@@ -1110,6 +1455,7 @@ export function mountTopology(
       rafId = 0;
     }
     visibilityObserver?.disconnect();
+    sizeObserver?.disconnect();
     document.removeEventListener('visibilitychange', onVisibilityChange);
     originBtn?.removeEventListener('click', onOriginCycle);
     navigateBtn?.removeEventListener('click', onNavigateClick);

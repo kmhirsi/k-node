@@ -107,7 +107,7 @@ export const SITE_PROFILE: SiteProfile = {
   domain: 'k-node.ch',
   subtitle: 'Software Engineer @ Logitech · MSc Computer Science @ EPFL · Lausanne',
   location: 'Lausanne, Switzerland',
-  bio: 'Welcome to k-node.ch—my personal server and portfolio hub. Software Engineer at Logitech with an MSc in Computer Science from EPFL (Computer Engineering & Cybersecurity). I build low-latency systems, applied ML/CV, and self-host my own services right here.',
+  bio: "I build low-latency systems and applied ML and computer vision, and I host this site on my own server. The mesh is your request finding it. The deck further down is what I've built along the way.",
   email: 'khalil.mhirsi@hotmail.com',
   githubUrl: 'https://github.com/kmhirsi',
   linkedinUrl: "https://linkedin.com/in/m'hirsi-khalil",

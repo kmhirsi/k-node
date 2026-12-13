@@ -17,33 +17,47 @@ import {
 import {
   CV_DATA,
   INITIAL_PROJECT_DECK,
+  type ProjectCardData,
   SITE_PROFILE,
   TOPOLOGY_EDGES,
   TOPOLOGY_NODES,
 } from './data/site';
 import { mountBooster } from './features/booster/mountBooster';
 import { renderCvSection } from './features/cv/renderCvSection';
-import { createOgjTakoSurface, createPtcgLabSurface } from './features/demos/commonFunDemos';
-import {
-  createLstmForecastSurface,
-  createSpriteGenSurface,
-  createUnetSegSurface,
-} from './features/demos/commonMlDemos';
-import {
-  createMicroBenchSurface,
-  createRustCpuSimSurface,
-  createXdpFilterSurface,
-} from './features/demos/commonSystemsDemos';
-import { createDelamainPipelineSurface } from './features/demos/delamainPipeline';
-import { createGptAttentionSurface } from './features/demos/gptAttention';
-import { createKnodeHubSurface } from './features/demos/knodeHubDemo';
-import { createMakeRobotSurface } from './features/demos/makeRobotArena';
-import { createMemvizEbpfSurface } from './features/demos/memvizEbpf';
-import { createMinicpuSurface } from './features/demos/minicpuDemo';
-import { createPipelineCitySurface } from './features/demos/pipelineCity';
-import { createPtcgCvSurface } from './features/demos/ptcgCvScanner';
+import { createDelamainScene } from './features/demos/delamainScene';
+import { createGptScene } from './features/demos/gptScene';
+import { createKnodeHubScene } from './features/demos/knodeHubScene';
+import { createLstmScene } from './features/demos/lstmScene';
+import { createMemVizScene } from './features/demos/memVizScene';
+import { createMicroBenchScene } from './features/demos/microBenchScene';
+import { createMiniCpuScene } from './features/demos/miniCpuScene';
+import { createPipelineCityScene } from './features/demos/pipelineCityScene';
+import { createPtcgLabScene } from './features/demos/ptcgLabScene';
+import { createPtcgVisionScene } from './features/demos/ptcgVisionScene';
 import { createDemoRegistry } from './features/demos/registry';
-import { mountTopology } from './features/topology/mountTopology';
+import { createRobotScene } from './features/demos/robotScene';
+import { createRustCpuScene } from './features/demos/rustCpuScene';
+import { createSpriteGenScene } from './features/demos/spriteGenScene';
+import { createTakoScene } from './features/demos/takoScene';
+import { createUnetScene } from './features/demos/unetScene';
+import { createXdpScene } from './features/demos/xdpScene';
+import { type DeckProgress, mountTopology } from './features/topology/mountTopology';
+
+/** Height of the sticky header; sections stop this far below the top of the viewport. */
+const NAV_OFFSET_PX = 56;
+
+/**
+ * The deck the booster deals from. On the dev server, `?cards=id,id` narrows it to those cards,
+ * so a pack holds exactly the ones whose art is being worked on.
+ */
+function dealtDeck(deck: readonly ProjectCardData[]): readonly ProjectCardData[] {
+  if (!import.meta.env.DEV) {
+    return deck;
+  }
+  const wanted = new URLSearchParams(window.location.search).get('cards')?.split(',') ?? [];
+  const chosen = deck.filter((card) => wanted.includes(card.id));
+  return chosen.length > 0 ? chosen : deck;
+}
 
 function esc(value: string): string {
   return value
@@ -54,9 +68,13 @@ function esc(value: string): string {
 }
 
 export function mountApp(container: HTMLElement): () => void {
+  const nameBreak = SITE_PROFILE.name.indexOf(' ');
+  const firstName = nameBreak > 0 ? SITE_PROFILE.name.slice(0, nameBreak) : SITE_PROFILE.name;
+  const lastName = nameBreak > 0 ? SITE_PROFILE.name.slice(nameBreak + 1) : '';
+
   container.innerHTML = `
     <header class="hidden sm:block sticky top-0 z-40 w-full border-b border-[#232c30] bg-[#0a0c0d]/95 backdrop-blur-md">
-      <div class="w-full max-w-[min(94vw,2200px)] mx-auto px-8 lg:px-12 2xl:px-16 h-14 flex items-center justify-between gap-4">
+      <div class="shell h-14 flex items-center justify-between gap-4">
         <a href="#corner" class="flex items-center gap-2.5 font-mono text-sm shrink-0">
           ${renderServiceLogo('knode', 'w-5 h-5')}
           <span class="font-semibold text-[#f1f4f5] tracking-tight">${esc(SITE_PROFILE.domain)}</span>
@@ -81,6 +99,16 @@ export function mountApp(container: HTMLElement): () => void {
         </div>
       </div>
     </header>
+
+    <div class="rail hidden lg:block" data-rail aria-hidden="true">
+      <div class="rail-track">
+        <div class="rail-fill"></div>
+        <span class="rail-stop" data-rail-stop="corner"><span class="ring-node"></span>01</span>
+        <span class="rail-stop" data-rail-stop="projects"><span class="ring-node"></span>02</span>
+        <span class="rail-stop" data-rail-stop="cv"><span class="ring-node"></span>03</span>
+        <span class="rail-live"></span>
+      </div>
+    </div>
 
     <div data-mobile-menu data-open="false" class="sm:hidden">
       <div
@@ -173,84 +201,99 @@ export function mountApp(container: HTMLElement): () => void {
       </div>
     </div>
 
-    <main class="w-full sm:max-w-[min(94vw,2200px)] mx-auto px-4 sm:px-8 lg:px-12 2xl:px-16 divide-y divide-[#232c30] overflow-x-clip">
-      <section id="corner" class="relative z-10 scroll-mt-14 py-10 sm:py-20 xl:py-24">
-        <div class="grid grid-cols-1 lg:grid-cols-12 gap-8 sm:gap-10 xl:gap-14 items-center">
-          <div class="lg:col-span-5 2xl:col-span-4 space-y-5 sm:space-y-6">
-            <div class="font-mono text-xs text-[#85939a] uppercase tracking-[0.16em]">
-              01 · Lausanne, Switzerland
-            </div>
+    <main class="w-full">
+      <section id="corner" class="relative scroll-mt-14 lg:flex lg:min-h-[max(calc(100svh-3.5rem),42rem)]">
+        <div class="shell relative z-10 pointer-events-none flex flex-col lg:justify-between gap-8 pt-8 sm:pt-12 lg:py-10">
+          <div class="label">01 · ${esc(SITE_PROFILE.location)}</div>
 
-            <div class="flex items-center gap-4 sm:gap-5">
+          <div class="pointer-events-auto w-full lg:max-w-[min(30rem,34vw)]">
+            <div class="flex items-center gap-4">
               <img
                 src="${esc(SITE_PROFILE.avatarUrl)}"
                 alt="${esc(SITE_PROFILE.name)}"
-                class="w-16 h-16 sm:w-24 sm:h-24 2xl:w-28 2xl:h-28 rounded-full object-cover border border-[#232c30] shrink-0 select-none"
+                class="w-14 h-14 sm:w-16 sm:h-16 rounded-full object-cover border border-[#232c30] shrink-0 select-none"
               />
-              <div class="space-y-2 sm:space-y-2.5 min-w-0">
-                <h1 class="text-3xl sm:text-5xl 2xl:text-6xl font-bold tracking-tight text-[#f1f4f5] leading-[1.03]">
-                  ${esc(SITE_PROFILE.name)}
-                </h1>
-                <div class="flex flex-wrap items-center gap-x-3 gap-y-1.5 sm:gap-3.5 font-mono text-xs sm:text-sm text-[#c5cfd4]">
-                  <span class="inline-flex items-center gap-2">
-                    ${renderLogitechLogo('h-4 w-auto')}
-                    <span>Software Engineer</span>
-                  </span>
-                  <span class="text-[#232c30]">|</span>
-                  <span class="inline-flex items-center gap-2">
-                    ${renderEpflLogo('h-4 w-auto')}
-                    <span>MSc CS</span>
-                  </span>
+              <div class="space-y-1.5 font-mono text-xs sm:text-[13px] text-[#c5cfd4]">
+                <div class="flex items-center gap-2.5">
+                  ${renderLogitechLogo('h-4 w-auto')}
+                  <span>Software Engineer</span>
+                </div>
+                <div class="flex items-center gap-2.5">
+                  ${renderEpflLogo('h-4 w-auto')}
+                  <span>MSc Computer Science</span>
                 </div>
               </div>
             </div>
 
-            <p class="text-sm sm:text-base xl:text-lg text-[#c5cfd4] leading-relaxed max-w-xl">
+            <h1 class="display-name mt-6 sm:mt-7 text-[#f1f4f5]"><span class="block">${esc(firstName)}</span> <span class="block">${esc(lastName)}</span></h1>
+
+            <p class="mt-6 sm:mt-7 text-[15px] sm:text-base xl:text-[17px] text-[#c5cfd4] leading-relaxed text-pretty">
               ${esc(SITE_PROFILE.bio)}
             </p>
           </div>
-
-          <div class="lg:col-span-7 2xl:col-span-8" data-topology-root></div>
         </div>
+
+        <div class="lg:absolute lg:inset-0" data-topology-root></div>
       </section>
 
-      <section id="projects" class="reveal scroll-mt-14 py-16 sm:py-24 xl:py-28 space-y-8" data-booster-root></section>
+      <section id="projects" class="relative scroll-mt-14 border-t border-[#232c30]">
+        <div class="shell py-16 sm:py-24 xl:py-28 space-y-8" data-booster-root></div>
+      </section>
 
-      <section id="cv" class="relative z-10 reveal scroll-mt-14 py-16 sm:py-24 xl:py-28 space-y-10" data-cv-root></section>
+      <section id="cv" class="relative z-10 scroll-mt-14 border-t border-[#232c30]">
+        <div class="shell py-16 sm:py-24 xl:py-28 space-y-10" data-cv-root></div>
+      </section>
     </main>
   `;
 
   const cleanups: Array<() => void> = [];
 
+  // The Project Deck is a node of the topology: the booster reports its collection progress here
+  // and the topology draws it on the deck node.
+  let deckProgress: DeckProgress = { discovered: 0, total: INITIAL_PROJECT_DECK.length };
+
   const topologyRoot = container.querySelector<HTMLElement>('[data-topology-root]');
   if (topologyRoot) {
-    cleanups.push(mountTopology(topologyRoot, TOPOLOGY_NODES, TOPOLOGY_EDGES));
+    cleanups.push(
+      mountTopology(topologyRoot, TOPOLOGY_NODES, TOPOLOGY_EDGES, {
+        getDeckProgress: () => deckProgress,
+        onOpenDeck: () => {
+          container.querySelector('#projects')?.scrollIntoView({ behavior: 'smooth' });
+        },
+      }),
+    );
   }
 
   const registry = createDemoRegistry();
-  // Common demos
-  registry.register('gpt-attention', createGptAttentionSurface);
-  registry.register('sprite-gen', createSpriteGenSurface);
-  registry.register('unet-seg', createUnetSegSurface);
-  registry.register('lstm-forecast', createLstmForecastSurface);
-  registry.register('rust-cpu-sim', createRustCpuSimSurface);
-  registry.register('micro-bench', createMicroBenchSurface);
-  registry.register('xdp-filter', createXdpFilterSurface);
-  registry.register('ptcg-lab', createPtcgLabSurface);
-  registry.register('ogj-tako', createOgjTakoSurface);
-  // Rare demos
-  registry.register('knode-hub', createKnodeHubSurface);
-  registry.register('minicpu', createMinicpuSurface);
-  registry.register('memviz-ebpf', createMemvizEbpfSurface);
-  registry.register('ptcg-cv', createPtcgCvSurface);
-  // Ultra Rare demos
-  registry.register('delamain-pipeline', createDelamainPipelineSurface);
-  registry.register('pipeline-city', createPipelineCitySurface);
-  registry.register('make-robot', createMakeRobotSurface);
+  // Common cards
+  registry.register('gpt-attention', createGptScene);
+  registry.register('sprite-gen', createSpriteGenScene);
+  registry.register('unet-seg', createUnetScene);
+  registry.register('lstm-forecast', createLstmScene);
+  registry.register('rust-cpu-sim', createRustCpuScene);
+  registry.register('micro-bench', createMicroBenchScene);
+  registry.register('xdp-filter', createXdpScene);
+  registry.register('ptcg-lab', createPtcgLabScene);
+  registry.register('ogj-tako', createTakoScene);
+  // Rare cards
+  registry.register('knode-hub', createKnodeHubScene);
+  registry.register('minicpu', createMiniCpuScene);
+  registry.register('memviz-ebpf', createMemVizScene);
+  registry.register('ptcg-cv', createPtcgVisionScene);
+  // Ultra Rare cards
+  registry.register('delamain-pipeline', createDelamainScene);
+  registry.register('pipeline-city', createPipelineCityScene);
+  registry.register('make-robot', createRobotScene);
 
   const boosterRoot = container.querySelector<HTMLElement>('[data-booster-root]');
   if (boosterRoot) {
-    cleanups.push(mountBooster(boosterRoot, INITIAL_PROJECT_DECK, registry));
+    cleanups.push(
+      mountBooster(boosterRoot, dealtDeck(INITIAL_PROJECT_DECK), registry, {
+        onCollectionChange: (progress) => {
+          deckProgress = progress;
+        },
+      }),
+    );
   }
 
   const cvRoot = container.querySelector<HTMLElement>('[data-cv-root]');
@@ -259,7 +302,9 @@ export function mountApp(container: HTMLElement): () => void {
   }
 
   const sectionIds = ['corner', 'projects', 'cv'] as const;
-  const onScroll = (): void => {
+  const rail = container.querySelector<HTMLElement>('[data-rail]');
+
+  const syncNav = (): void => {
     let active: (typeof sectionIds)[number] = 'corner';
     for (const id of sectionIds) {
       const sec = container.querySelector<HTMLElement>(`#${id}`);
@@ -281,10 +326,53 @@ export function mountApp(container: HTMLElement): () => void {
       }
     }
   };
+
+  // The rail in the left gutter is the last leg of the route: each section is a node on it and the
+  // live node is the visitor's scroll position.
+  const syncRail = (): void => {
+    if (!rail) {
+      return;
+    }
+    const maxScroll = document.documentElement.scrollHeight - window.innerHeight;
+    if (maxScroll <= 0) {
+      return;
+    }
+    const progress = Math.max(0, Math.min(1, window.scrollY / maxScroll));
+    rail.style.setProperty('--rail-progress', progress.toFixed(4));
+    for (const id of sectionIds) {
+      const sec = container.querySelector<HTMLElement>(`#${id}`);
+      const stop = rail.querySelector<HTMLElement>(`[data-rail-stop="${id}"]`);
+      if (!sec || !stop) {
+        continue;
+      }
+      // Same offset as the sections' scroll margin, so the live node lands on the stop exactly
+      // when a nav jump brings that section under the header.
+      const top = sec.getBoundingClientRect().top + window.scrollY - NAV_OFFSET_PX;
+      const at = Math.max(0, Math.min(1, top / maxScroll));
+      stop.style.top = `${(at * 100).toFixed(2)}%`;
+      stop.dataset['passed'] = String(progress >= at - 0.004);
+    }
+  };
+
+  const onScroll = (): void => {
+    syncNav();
+    syncRail();
+  };
   window.addEventListener('scroll', onScroll, { passive: true });
+  window.addEventListener('resize', syncRail);
   cleanups.push(() => {
     window.removeEventListener('scroll', onScroll);
+    window.removeEventListener('resize', syncRail);
   });
+  // Section heights settle after the 3D scenes and fonts lay out, so re-place the rail stops then.
+  if (typeof ResizeObserver !== 'undefined') {
+    const railObserver = new ResizeObserver(syncRail);
+    railObserver.observe(container);
+    cleanups.push(() => {
+      railObserver.disconnect();
+    });
+  }
+  syncRail();
 
   const mobileMenu = container.querySelector<HTMLElement>('[data-mobile-menu]');
   const mobileToggle = container.querySelector<HTMLButtonElement>('[data-mobile-menu-toggle]');
@@ -329,30 +417,6 @@ export function mountApp(container: HTMLElement): () => void {
     }
     window.removeEventListener('keydown', onMobileKeyDown);
   });
-
-  const revealTargets = Array.from(container.querySelectorAll<HTMLElement>('.reveal'));
-  if (typeof IntersectionObserver !== 'undefined') {
-    const observer = new IntersectionObserver(
-      (entries) => {
-        for (const entry of entries) {
-          if (entry.isIntersecting) {
-            entry.target.classList.add('visible');
-          }
-        }
-      },
-      { threshold: 0.06 },
-    );
-    for (const el of revealTargets) {
-      observer.observe(el);
-    }
-    cleanups.push(() => {
-      observer.disconnect();
-    });
-  } else {
-    for (const el of revealTargets) {
-      el.classList.add('visible');
-    }
-  }
 
   return () => {
     for (const fn of cleanups) {

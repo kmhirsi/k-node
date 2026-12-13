@@ -13,6 +13,8 @@ import {
   type WebGLRenderer,
   type WebGLRenderTarget,
 } from 'three';
+import { type Rgb, css, mix, rgb } from '../demos/artKit';
+import { PACK_ARTS, type PackArt, type SceneMaker, developPackArt, packArtFor } from './packArt';
 import { CRIMP_RIDGE_CYCLES, TEAR_V_FROM_TOP } from './packGeometry';
 
 export interface PackTextureBundle {
@@ -21,7 +23,40 @@ export interface PackTextureBundle {
   readonly roughnessMap: CanvasTexture;
   readonly metalnessMap: CanvasTexture;
   readonly normalMap: CanvasTexture;
+  /**
+   * Prints the wrapper of a pack, by the pack's number in the series (from 1). Its picture is taken
+   * in the background the first time and printed when it is ready; the next pack's picture is taken
+   * right after, so that wrapper is whole the moment it is dealt.
+   */
+  wrap(packNumber: number): void;
+  /** Whether the wrapper on the pack has its picture, or never will (no canvas to draw one on). */
+  pictured(): boolean;
   dispose(): void;
+}
+
+/** The wrapper's drawing space. The textures are this, scaled down on a phone. */
+const FRONT_W = 1024;
+const FRONT_H = 1536;
+const CRIMP_TOP = Math.round(FRONT_H * 0.088);
+const CRIMP_BOTTOM = Math.round(FRONT_H * 0.914);
+const TEAR_Y = Math.round(FRONT_H * TEAR_V_FROM_TOP);
+/** Room kept under the picture for the two caption lines. */
+const CAPTION_H = 76;
+/** How tall the picture is taken to be until it has been taken. */
+const PICTURE_H = 920;
+
+const SANS = '"Space Grotesk", ui-sans-serif, system-ui, sans-serif';
+const MONO = '"JetBrains Mono", ui-monospace, monospace';
+const INK = '#f6f8f9';
+const MUTED = 'rgba(226, 232, 236, 0.62)';
+const BLACK: Rgb = [0, 0, 0];
+
+/** Everything that is printed on one wrapper. */
+interface Wrapper {
+  readonly art: PackArt;
+  /** Its picture, or null while that is still being taken. */
+  readonly picture: HTMLCanvasElement | null;
+  readonly cardCount: number;
 }
 
 function hash2d(ix: number, iy: number): number {
@@ -43,11 +78,12 @@ function valueNoise(x: number, y: number): number {
   return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
 }
 
-function drawKNodeMarkVector(
+function drawKNodeMark(
   ctx: CanvasRenderingContext2D,
   cx: number,
   cy: number,
   size: number,
+  well: string,
 ): void {
   // Exact K2.4 Single Live LED geometry (64x64 coordinate space) for crisp zero-latency rendering
   const scale = size / 64;
@@ -55,7 +91,7 @@ function drawKNodeMarkVector(
   ctx.translate(cx - size / 2, cy - size / 2);
   ctx.scale(scale, scale);
 
-  ctx.strokeStyle = '#f1f4f5';
+  ctx.strokeStyle = INK;
   ctx.lineWidth = 4.6;
   ctx.lineCap = 'butt';
   ctx.lineJoin = 'miter';
@@ -80,11 +116,11 @@ function drawKNodeMarkVector(
     [49, 50],
   ];
   for (const [nx, ny] of hollowNodes) {
-    ctx.fillStyle = '#0c1012';
+    ctx.fillStyle = well;
     ctx.beginPath();
     ctx.arc(nx, ny, 5, 0, Math.PI * 2);
     ctx.fill();
-    ctx.strokeStyle = '#f1f4f5';
+    ctx.strokeStyle = INK;
     ctx.lineWidth = 3.2;
     ctx.stroke();
   }
@@ -98,44 +134,7 @@ function drawKNodeMarkVector(
   ctx.restore();
 }
 
-function drawCarbonWeave(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  ctx.save();
-  ctx.fillStyle = '#0c1012';
-  ctx.fillRect(0, 0, w, h);
-
-  // Subtle architectural grid + diagonal carbon micro-weave
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.028)';
-  ctx.lineWidth = 1;
-  const step = 32;
-  for (let x = 0; x < w; x += step) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, h);
-    ctx.stroke();
-  }
-  for (let y = 0; y < h; y += step) {
-    ctx.beginPath();
-    ctx.moveTo(0, y);
-    ctx.lineTo(w, y);
-    ctx.stroke();
-  }
-
-  // Fine diagonal weave sheen lines
-  ctx.strokeStyle = 'rgba(45, 212, 191, 0.032)';
-  ctx.lineWidth = 1;
-  for (let d = -h; d < w + h; d += 14) {
-    ctx.beginPath();
-    ctx.moveTo(d, 0);
-    ctx.lineTo(d + h, h);
-    ctx.stroke();
-  }
-  ctx.restore();
-}
-
 function drawCrimpBands(ctx: CanvasRenderingContext2D, w: number, h: number): void {
-  const topBandH = Math.round(h * 0.088);
-  const botBandY = Math.round(h * 0.914);
-
   const paintBand = (y: number, height: number): void => {
     const grad = ctx.createLinearGradient(0, y, w, y);
     grad.addColorStop(0, '#182125');
@@ -161,170 +160,163 @@ function drawCrimpBands(ctx: CanvasRenderingContext2D, w: number, h: number): vo
     }
   };
 
-  paintBand(0, topBandH);
-  paintBand(botBandY, h - botBandY);
+  paintBand(0, CRIMP_TOP);
+  paintBand(CRIMP_BOTTOM, h - CRIMP_BOTTOM);
 }
 
-function drawFrontArtwork(
+/**
+ * The pack art: one card's scene, full width, with no edge of its own. It sinks into the film above,
+ * where the title stands, and below, where the captions are.
+ */
+function drawPicture(
   ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  cardCount: number,
-  logoImg: HTMLImageElement | null,
+  wrapper: Wrapper,
+  deep: Rgb,
+  accent: Rgb,
 ): void {
-  drawCarbonWeave(ctx, w, h);
+  const { picture } = wrapper;
+  const bottom = CRIMP_BOTTOM - CAPTION_H;
+  const height = picture ? Math.round((FRONT_W * picture.height) / picture.width) : PICTURE_H;
+  const top = bottom - height;
+  if (picture) {
+    ctx.drawImage(picture, 0, top, FRONT_W, height);
+  } else {
+    // Until the picture is taken: the film in the art's own colour, lighter where the hero will be
+    const wash = ctx.createLinearGradient(0, top, 0, bottom);
+    wash.addColorStop(0, css(deep));
+    wash.addColorStop(0.55, css(mix(deep, accent, 0.2)));
+    wash.addColorStop(1, css(deep));
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, top, FRONT_W, height);
+  }
 
-  // Subtle metallic teal radial depth behind center crest
-  const radial = ctx.createRadialGradient(w * 0.5, h * 0.48, 30, w * 0.5, h * 0.48, w * 0.58);
-  radial.addColorStop(0, 'rgba(45, 212, 191, 0.16)');
-  radial.addColorStop(0.45, 'rgba(20, 184, 166, 0.05)');
-  radial.addColorStop(1, 'rgba(10, 12, 13, 0)');
-  ctx.fillStyle = radial;
-  ctx.fillRect(0, 0, w, h);
+  const above = ctx.createLinearGradient(0, top, 0, top + 140);
+  above.addColorStop(0, css(deep, 1));
+  above.addColorStop(0.4, css(deep, 0.55));
+  above.addColorStop(1, css(deep, 0));
+  ctx.fillStyle = above;
+  ctx.fillRect(0, top - 1, FRONT_W, 141);
 
-  drawCrimpBands(ctx, w, h);
+  const below = ctx.createLinearGradient(0, bottom - 130, 0, bottom);
+  below.addColorStop(0, css(deep, 0));
+  below.addColorStop(0.6, css(deep, 0.62));
+  below.addColorStop(1, css(deep, 1));
+  ctx.fillStyle = below;
+  ctx.fillRect(0, bottom - 130, FRONT_W, 131);
+}
 
-  // Tear seam dashed metallic line (synced with PACK_DIMS via TEAR_V_FROM_TOP)
-  const tearY = Math.round(h * TEAR_V_FROM_TOP);
-  ctx.fillStyle = '#11181b';
-  ctx.fillRect(0, Math.round(h * 0.088), w, tearY - Math.round(h * 0.088));
+/** The strip that is torn off: darker film, the dashed tear line and which way to pull. */
+function drawTearStrip(ctx: CanvasRenderingContext2D, wrapper: Wrapper, deep: Rgb): void {
+  ctx.fillStyle = css(mix(deep, BLACK, 0.42));
+  ctx.fillRect(0, CRIMP_TOP, FRONT_W, TEAR_Y - CRIMP_TOP);
 
   ctx.save();
-  ctx.strokeStyle = 'rgba(45, 212, 191, 0.82)';
+  ctx.strokeStyle = wrapper.art.accent;
+  ctx.globalAlpha = 0.85;
   ctx.lineWidth = 3;
   ctx.setLineDash([14, 10]);
   ctx.beginPath();
-  ctx.moveTo(28, tearY);
-  ctx.lineTo(w - 28, tearY);
+  ctx.moveTo(28, TEAR_Y);
+  ctx.lineTo(FRONT_W - 28, TEAR_Y);
   ctx.stroke();
   ctx.restore();
 
-  // Top tear strip label (symmetric inward arrows signal tearing from either notch)
-  ctx.font = '600 22px "JetBrains Mono", ui-monospace, monospace';
-  ctx.fillStyle = '#2dd4bf';
+  // Arrows pointing in from both notches: it tears from either side
+  ctx.font = `600 22px ${MONO}`;
+  ctx.fillStyle = wrapper.art.accent;
   ctx.textAlign = 'left';
-  ctx.fillText('>>>', 54, tearY - 24);
+  ctx.fillText('>>>', 54, TEAR_Y - 34);
   ctx.textAlign = 'right';
-  ctx.fillText('<<<', w - 54, tearY - 24);
-  ctx.fillStyle = '#c5cfd4';
+  ctx.fillText('<<<', FRONT_W - 54, TEAR_Y - 34);
+  ctx.fillStyle = MUTED;
   ctx.textAlign = 'center';
-  ctx.fillText(`TEAR SEAL  ·  ${String(cardCount).padStart(2, '0')} CARDS`, w / 2, tearY - 24);
-
-  // Precision double-hairline foil frame inside main chamber
-  const padX = 58;
-  const chamberTop = tearY + 42;
-  const chamberBot = Math.round(h * 0.875);
-  ctx.strokeStyle = 'rgba(45, 212, 191, 0.42)';
-  ctx.lineWidth = 2.5;
-  ctx.strokeRect(padX, chamberTop, w - padX * 2, chamberBot - chamberTop);
-
-  ctx.strokeStyle = 'rgba(241, 244, 245, 0.14)';
-  ctx.lineWidth = 1.5;
-  ctx.strokeRect(padX + 14, chamberTop + 14, w - (padX + 14) * 2, chamberBot - chamberTop - 28);
-
-  // Corner L-brackets in bright teal
-  const tick = 24;
-  ctx.strokeStyle = '#2dd4bf';
-  ctx.lineWidth = 4;
-  const corners: ReadonlyArray<readonly [number, number, number, number]> = [
-    [padX, chamberTop, 1, 1],
-    [w - padX, chamberTop, -1, 1],
-    [padX, chamberBot, 1, -1],
-    [w - padX, chamberBot, -1, -1],
-  ];
-  for (const [cx, cy, sx, sy] of corners) {
-    ctx.beginPath();
-    ctx.moveTo(cx, cy + sy * tick);
-    ctx.lineTo(cx, cy);
-    ctx.lineTo(cx + sx * tick, cy);
-    ctx.stroke();
-  }
-
-  // Series eyebrow inside frame
-  ctx.fillStyle = '#85939a';
-  ctx.font = '500 22px "JetBrains Mono", ui-monospace, monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText('K-NODE  ·  SERIES 01', w / 2, chamberTop + 68);
-
-  // Concentric geometric technical rings behind K2.4 emblem
-  const emblemY = chamberTop + 330;
-  ctx.strokeStyle = 'rgba(45, 212, 191, 0.22)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.arc(w / 2, emblemY, 186, 0, Math.PI * 2);
-  ctx.stroke();
-
-  ctx.strokeStyle = 'rgba(241, 244, 245, 0.12)';
-  ctx.setLineDash([6, 8]);
-  ctx.beginPath();
-  ctx.arc(w / 2, emblemY, 214, 0, Math.PI * 2);
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Octagonal precision badge well behind emblem
-  ctx.fillStyle = '#0a0e10';
-  ctx.strokeStyle = '#2dd4bf';
-  ctx.lineWidth = 3;
-  ctx.beginPath();
-  ctx.arc(w / 2, emblemY, 142, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.stroke();
-
-  if (logoImg && logoImg.complete && logoImg.naturalWidth > 0) {
-    ctx.drawImage(logoImg, w / 2 - 96, emblemY - 96, 192, 192);
-  } else {
-    drawKNodeMarkVector(ctx, w / 2, emblemY, 196);
-  }
-
-  // Main foil title
-  ctx.fillStyle = '#f1f4f5';
-  ctx.font = '700 68px "Space Grotesk", ui-sans-serif, system-ui, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillText('MY PROJECTS', w / 2, emblemY + 266);
-
-  // Accent rule
-  ctx.fillStyle = '#2dd4bf';
-  ctx.fillRect(w / 2 - 120, emblemY + 292, 240, 4);
-
-  // Discipline strip
-  ctx.fillStyle = '#c5cfd4';
-  ctx.font = '500 24px "JetBrains Mono", ui-monospace, monospace';
-  ctx.fillText('ML  ·  VISION  ·  ROBOTICS  ·  OSS', w / 2, emblemY + 344);
-
-  // Bottom collector plate + subtle barcode
-  const plateY = chamberBot - 150;
-  ctx.fillStyle = 'rgba(20, 184, 166, 0.12)';
-  ctx.strokeStyle = 'rgba(45, 212, 191, 0.45)';
-  ctx.lineWidth = 2;
-  ctx.fillRect(padX + 42, plateY, w - (padX + 42) * 2, 72);
-  ctx.strokeRect(padX + 42, plateY, w - (padX + 42) * 2, 72);
-
-  ctx.fillStyle = '#2dd4bf';
-  ctx.font = '600 24px "JetBrains Mono", ui-monospace, monospace';
-  ctx.textAlign = 'center';
-  ctx.fillText('INTERACTIVE BUILDER DECK', w / 2, plateY + 45);
-
-  ctx.fillStyle = '#85939a';
-  ctx.font = '500 20px "JetBrains Mono", ui-monospace, monospace';
-  ctx.textAlign = 'left';
-  ctx.fillText('k-node.ch', padX + 42, chamberBot - 36);
-  ctx.textAlign = 'right';
-  ctx.fillText('LAUSANNE · CH', w - padX - 42, chamberBot - 36);
+  ctx.fillText(
+    `TEAR SEAL  ·  ${String(wrapper.cardCount).padStart(2, '0')} CARDS`,
+    FRONT_W / 2,
+    TEAR_Y - 34,
+  );
 }
 
-function drawBackArtwork(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  cardCount: number,
-): void {
-  drawCarbonWeave(ctx, w, h);
+/** The series mark and the deck's name, standing in the dark the picture rises out of. */
+function drawLockup(ctx: CanvasRenderingContext2D, deep: Rgb): void {
+  const eyebrow = 'K-NODE  ·  SERIES 01';
+  const markSize = 46;
+  const gap = 16;
+  ctx.font = `600 24px ${MONO}`;
+  const eyebrowW = ctx.measureText(eyebrow).width;
+  const left = (FRONT_W - (markSize + gap + eyebrowW)) / 2;
+  const eyebrowY = TEAR_Y + 72;
+  drawKNodeMark(ctx, left + markSize / 2, eyebrowY - 9, markSize, css(deep));
+  ctx.fillStyle = MUTED;
+  ctx.textAlign = 'left';
+  ctx.fillText(eyebrow, left + markSize + gap, eyebrowY);
+
+  ctx.save();
+  ctx.textAlign = 'center';
+  ctx.shadowColor = css(deep, 0.9);
+  ctx.shadowBlur = 28;
+  ctx.fillStyle = INK;
+  ctx.font = `700 116px ${SANS}`;
+  ctx.fillText('MY PROJECTS', FRONT_W / 2, TEAR_Y + 186);
+  ctx.restore();
+}
+
+/** Under the picture: which pack art this is, and what is inside. */
+function drawCaptions(ctx: CanvasRenderingContext2D, wrapper: Wrapper): void {
+  const { art, cardCount } = wrapper;
+  const lower = CRIMP_BOTTOM - 26;
+  const upper = lower - 32;
+  const number = PACK_ARTS.indexOf(art) + 1;
+
+  ctx.textAlign = 'left';
+  ctx.font = `500 19px ${MONO}`;
+  ctx.fillStyle = MUTED;
+  ctx.fillText(`PACK ART ${number}/${PACK_ARTS.length}`, 56, upper);
+  ctx.font = `600 24px ${MONO}`;
+  ctx.fillStyle = art.accent;
+  ctx.fillText(art.feature.toUpperCase(), 56, lower);
+
+  ctx.textAlign = 'right';
+  ctx.font = `500 19px ${MONO}`;
+  ctx.fillStyle = MUTED;
+  ctx.fillText('k-node.ch', FRONT_W - 56, upper);
+  ctx.font = `600 24px ${MONO}`;
+  ctx.fillStyle = INK;
+  ctx.fillText(`${cardCount} PROJECT CARDS`, FRONT_W - 56, lower);
+}
+
+function drawFront(ctx: CanvasRenderingContext2D, wrapper: Wrapper): void {
+  const deep = rgb(wrapper.art.deep);
+  const accent = rgb(wrapper.art.accent);
+  ctx.fillStyle = wrapper.art.deep;
+  ctx.fillRect(0, 0, FRONT_W, FRONT_H);
+  drawPicture(ctx, wrapper, deep, accent);
+  drawCrimpBands(ctx, FRONT_W, FRONT_H);
+  drawTearStrip(ctx, wrapper, deep);
+  drawLockup(ctx, deep);
+  drawCaptions(ctx, wrapper);
+}
+
+function drawBack(ctx: CanvasRenderingContext2D, wrapper: Wrapper): void {
+  const w = FRONT_W;
+  const h = FRONT_H;
+  const { art, cardCount } = wrapper;
+  const deep = rgb(art.deep);
+  const accent = rgb(art.accent);
+
+  // The same film as the front, without a picture: the art's dark, a little lifted in the middle
+  const film = ctx.createLinearGradient(0, 0, 0, h);
+  film.addColorStop(0, css(mix(deep, BLACK, 0.3)));
+  film.addColorStop(0.5, css(mix(deep, accent, 0.12)));
+  film.addColorStop(1, css(mix(deep, BLACK, 0.3)));
+  ctx.fillStyle = film;
+  ctx.fillRect(0, 0, w, h);
   drawCrimpBands(ctx, w, h);
 
   // Rear center seam graphic
-  ctx.fillStyle = '#141b1e';
+  ctx.fillStyle = css(mix(deep, BLACK, 0.35));
   ctx.fillRect(w / 2 - 22, Math.round(h * 0.1), 44, Math.round(h * 0.805));
-  ctx.strokeStyle = 'rgba(45, 212, 191, 0.24)';
+  ctx.strokeStyle = css(accent, 0.3);
   ctx.lineWidth = 2;
   ctx.beginPath();
   ctx.moveTo(w / 2 - 22, Math.round(h * 0.1));
@@ -333,15 +325,15 @@ function drawBackArtwork(
   ctx.lineTo(w / 2 + 22, Math.round(h * 0.905));
   ctx.stroke();
 
-  drawKNodeMarkVector(ctx, w / 2, h * 0.36, 130);
+  drawKNodeMark(ctx, w / 2, h * 0.36, 130, css(mix(deep, BLACK, 0.35)));
 
-  ctx.fillStyle = '#c5cfd4';
-  ctx.font = '600 28px "Space Grotesk", ui-sans-serif, system-ui, sans-serif';
+  ctx.fillStyle = INK;
+  ctx.font = `600 28px ${SANS}`;
   ctx.textAlign = 'center';
   ctx.fillText("KHALIL M'HIRSI", w / 2, h * 0.52);
 
-  ctx.fillStyle = '#85939a';
-  ctx.font = '500 20px "JetBrains Mono", ui-monospace, monospace';
+  ctx.fillStyle = MUTED;
+  ctx.font = `500 20px ${MONO}`;
   ctx.fillText(`CONTAINS ${cardCount} INTERACTIVE PROJECT CARDS`, w / 2, h * 0.565);
   ctx.fillText('BUILT WITH PYTORCH · CV · TYPESCRIPT · THREE.JS', w / 2, h * 0.605);
 
@@ -371,74 +363,42 @@ function createMaterialMaps(compact: boolean): {
   const mapScale = compact ? 0.5 : 1;
   const w = Math.round(logicalW * mapScale);
   const h = Math.round(logicalH * mapScale);
+  const crimpTop = Math.round(logicalH * 0.088);
+  const crimpBottom = Math.round(logicalH * 0.914);
 
-  // 1. Roughness Map (bright = matte carbon, dark = glossy foil/crimps)
+  // 1. Roughness Map (bright = matte, dark = glossy): a printed film, glossy all over
   const roughCanvas = document.createElement('canvas');
   roughCanvas.width = w;
   roughCanvas.height = h;
   const rCtx = roughCanvas.getContext('2d');
   if (rCtx) {
     rCtx.setTransform(mapScale, 0, 0, mapScale, 0, 0);
-    rCtx.fillStyle = 'rgb(162, 162, 162)'; // ~0.63 matte carbon body
+    rCtx.fillStyle = 'rgb(104, 104, 104)'; // ~0.41 glossy printed film
     rCtx.fillRect(0, 0, logicalW, logicalH);
 
     // Satin brushed aluminum crimp strips top & bottom (wider specular lobe avoids strobing)
     rCtx.fillStyle = 'rgb(108, 108, 108)'; // ~0.42 satin foil
-    rCtx.fillRect(0, 0, logicalW, Math.round(logicalH * 0.088));
-    rCtx.fillRect(
-      0,
-      Math.round(logicalH * 0.914),
-      logicalW,
-      logicalH - Math.round(logicalH * 0.914),
-    );
-
-    // Semi-glossy metallic framing & center medallion ring
-    const tearY = Math.round(logicalH * TEAR_V_FROM_TOP);
-    rCtx.strokeStyle = 'rgb(52, 52, 52)';
-    rCtx.lineWidth = 6;
-    rCtx.strokeRect(29, tearY + 21, logicalW - 58, Math.round(logicalH * 0.875) - (tearY + 21));
-
-    rCtx.strokeStyle = 'rgb(48, 48, 48)';
-    rCtx.lineWidth = 10;
-    rCtx.beginPath();
-    rCtx.arc(logicalW / 2, tearY + 21 + 165, 72, 0, Math.PI * 2);
-    rCtx.stroke();
+    rCtx.fillRect(0, 0, logicalW, crimpTop);
+    rCtx.fillRect(0, crimpBottom, logicalW, logicalH - crimpBottom);
   }
 
-  // 2. Metalness Map (bright = metallic foil/crimps, low = carbon polymer)
+  // 2. Metalness Map (bright = bare foil, dark = ink over it)
   const metalCanvas = document.createElement('canvas');
   metalCanvas.width = w;
   metalCanvas.height = h;
   const mCtx = metalCanvas.getContext('2d');
   if (mCtx) {
     mCtx.setTransform(mapScale, 0, 0, mapScale, 0, 0);
-    mCtx.fillStyle = 'rgb(76, 76, 76)'; // ~0.30 brushed dark metallic carbon
+    mCtx.fillStyle = 'rgb(34, 34, 34)'; // ~0.13: the print keeps its colours, with a foil sheen
     mCtx.fillRect(0, 0, logicalW, logicalH);
 
     // Brushed metallic heat-seal crimps
     mCtx.fillStyle = 'rgb(196, 196, 196)'; // ~0.77 satin aluminum foil
-    mCtx.fillRect(0, 0, logicalW, Math.round(logicalH * 0.088));
-    mCtx.fillRect(
-      0,
-      Math.round(logicalH * 0.914),
-      logicalW,
-      logicalH - Math.round(logicalH * 0.914),
-    );
-
-    // Metallic foil frame & center crest ring
-    const tearY = Math.round(logicalH * TEAR_V_FROM_TOP);
-    mCtx.strokeStyle = 'rgb(220, 220, 220)';
-    mCtx.lineWidth = 6;
-    mCtx.strokeRect(29, tearY + 21, logicalW - 58, Math.round(logicalH * 0.875) - (tearY + 21));
-
-    mCtx.strokeStyle = 'rgb(225, 225, 225)';
-    mCtx.lineWidth = 10;
-    mCtx.beginPath();
-    mCtx.arc(logicalW / 2, tearY + 21 + 165, 72, 0, Math.PI * 2);
-    mCtx.stroke();
+    mCtx.fillRect(0, 0, logicalW, crimpTop);
+    mCtx.fillRect(0, crimpBottom, logicalW, logicalH - crimpBottom);
   }
 
-  // 3. Procedural Normal Map (foil crinkle micro-wrinkles + crimp ridges + tear groove + carbon weave)
+  // 3. Procedural Normal Map (foil crinkle micro-wrinkles + crimp ridges + tear groove)
   const normCanvas = document.createElement('canvas');
   normCanvas.width = w;
   normCanvas.height = h;
@@ -468,11 +428,7 @@ function createMaterialMaps(compact: boolean): {
           const edgeFactor = Math.exp(-Math.min(u, 1 - u) * 7.5) + Math.exp(-nearCornerY * 9) * 0.7;
           const n1 = valueNoise(u * 9.5, v * 14.0);
           const n2 = valueNoise(u * 21.0 + 4.3, v * 31.0 + 1.7);
-          const crinkle = (n1 * 0.65 + n2 * 0.35 - 0.5) * 0.62 * Math.min(1.4, 0.35 + edgeFactor);
-
-          // Micro carbon twill weave
-          const weave = Math.sin((x + y) * 0.9) * Math.sin((x - y) * 0.9) * 0.08;
-          heightVal += crinkle + weave;
+          heightVal += (n1 * 0.65 + n2 * 0.35 - 0.5) * 0.62 * Math.min(1.4, 0.35 + edgeFactor);
         }
 
         heights[y * w + x] = heightVal;
@@ -515,55 +471,97 @@ function createMaterialMaps(compact: boolean): {
   return { roughnessMap, metalnessMap, normalMap };
 }
 
-export function createPackTextures(cardCount: number, compact = false): PackTextureBundle {
-  const logicalW = 1024;
-  const logicalH = 1536;
+/**
+ * The wrapper's textures. `makeScene` makes the card scene a pack art is a picture of; without it
+ * (or without a canvas to draw on) the wrapper is printed in the art's colours, with no picture.
+ */
+export function createPackTextures(
+  cardCount: number,
+  compact: boolean,
+  makeScene: SceneMaker | null,
+): PackTextureBundle {
   const scale = compact ? 0.625 : 1;
-  const w = Math.round(logicalW * scale);
-  const h = Math.round(logicalH * scale);
+  const w = Math.round(FRONT_W * scale);
+  const h = Math.round(FRONT_H * scale);
 
   const frontCanvas = document.createElement('canvas');
   frontCanvas.width = w;
   frontCanvas.height = h;
   const frontCtx = frontCanvas.getContext('2d');
-  if (frontCtx) {
-    frontCtx.setTransform(scale, 0, 0, scale, 0, 0);
-    drawFrontArtwork(frontCtx, logicalW, logicalH, cardCount, null);
-  }
 
   const backCanvas = document.createElement('canvas');
   backCanvas.width = w;
   backCanvas.height = h;
   const backCtx = backCanvas.getContext('2d');
-  if (backCtx) {
-    backCtx.setTransform(scale, 0, 0, scale, 0, 0);
-    drawBackArtwork(backCtx, logicalW, logicalH, cardCount);
-  }
 
   const frontMap = new CanvasTexture(frontCanvas);
-  frontMap.colorSpace = SRGBColorSpace;
-  frontMap.minFilter = LinearMipmapLinearFilter;
-  frontMap.magFilter = LinearFilter;
-  frontMap.anisotropy = compact ? 4 : 8;
-
   const backMap = new CanvasTexture(backCanvas);
-  backMap.colorSpace = SRGBColorSpace;
-  backMap.minFilter = LinearMipmapLinearFilter;
-  backMap.magFilter = LinearFilter;
-  backMap.anisotropy = compact ? 4 : 8;
+  for (const map of [frontMap, backMap]) {
+    map.colorSpace = SRGBColorSpace;
+    map.minFilter = LinearMipmapLinearFilter;
+    map.magFilter = LinearFilter;
+    map.anisotropy = compact ? 4 : 8;
+  }
 
-  // Upgrade center emblem with exact /logos/k-node.svg once loaded
-  if (typeof Image !== 'undefined' && frontCtx) {
-    const logoImg = new Image();
-    logoImg.addEventListener('load', () => {
+  /** The pictures taken so far, by pack art. Four at most, each as large as the wrapper is wide. */
+  const pictures = new Map<string, HTMLCanvasElement>();
+  /** Pack arts whose picture could not be taken; they are not tried again. */
+  const spoiled = new Set<string>();
+  let current = packArtFor(1);
+  let ahead: PackArt | null = null;
+  let stopDeveloping: (() => void) | null = null;
+  let disposed = false;
+
+  function print(): void {
+    const wrapper: Wrapper = { art: current, picture: pictures.get(current.id) ?? null, cardCount };
+    if (frontCtx) {
       frontCtx.setTransform(scale, 0, 0, scale, 0, 0);
-      drawFrontArtwork(frontCtx, logicalW, logicalH, cardCount, logoImg);
+      drawFront(frontCtx, wrapper);
       frontMap.needsUpdate = true;
+    }
+    if (backCtx) {
+      backCtx.setTransform(scale, 0, 0, scale, 0, 0);
+      drawBack(backCtx, wrapper);
+      backMap.needsUpdate = true;
+    }
+  }
+
+  /** Takes the next picture that is wanted: the one on the pack first, then the one after it. */
+  function develop(): void {
+    if (disposed || stopDeveloping || !makeScene || !frontCtx) {
+      return;
+    }
+    const art = [current, ahead].find(
+      (wanted) => wanted && !pictures.has(wanted.id) && !spoiled.has(wanted.id),
+    );
+    if (!art) {
+      return;
+    }
+    stopDeveloping = developPackArt(art, makeScene, w, (picture) => {
+      stopDeveloping = null;
+      if (picture) {
+        pictures.set(art.id, picture);
+        if (art === current) {
+          print();
+        }
+      } else {
+        spoiled.add(art.id);
+      }
+      develop();
     });
-    logoImg.src = '/logos/k-node.svg';
+  }
+
+  // The title and captions are set in web fonts: print again once those have arrived
+  const fonts = typeof document === 'undefined' ? undefined : document.fonts;
+  const onFonts = (): void => {
+    print();
+  };
+  if (fonts && typeof fonts.addEventListener === 'function') {
+    fonts.addEventListener('loadingdone', onFonts);
   }
 
   const { roughnessMap, metalnessMap, normalMap } = createMaterialMaps(compact);
+  print();
 
   return {
     frontMap,
@@ -571,7 +569,26 @@ export function createPackTextures(cardCount: number, compact = false): PackText
     roughnessMap,
     metalnessMap,
     normalMap,
+    wrap(packNumber: number): void {
+      const art = packArtFor(packNumber);
+      ahead = packArtFor(packNumber + 1);
+      if (art !== current) {
+        current = art;
+        print();
+      }
+      develop();
+    },
+    pictured(): boolean {
+      return pictures.has(current.id) || spoiled.has(current.id) || !makeScene || !frontCtx;
+    },
     dispose(): void {
+      disposed = true;
+      stopDeveloping?.();
+      stopDeveloping = null;
+      pictures.clear();
+      if (fonts && typeof fonts.removeEventListener === 'function') {
+        fonts.removeEventListener('loadingdone', onFonts);
+      }
       frontMap.dispose();
       backMap.dispose();
       roughnessMap.dispose();

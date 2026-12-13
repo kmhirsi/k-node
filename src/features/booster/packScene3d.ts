@@ -26,6 +26,7 @@ import {
   Shape,
   ShapeGeometry,
   SRGBColorSpace,
+  type Texture,
   Vector2,
   Vector3,
   WebGLRenderer,
@@ -59,7 +60,10 @@ import {
   computePackPillowZ,
   createPackShell,
 } from './packGeometry';
+import type { SceneMaker } from './packArt';
 import { createPackTextures, createStudioEnvironment } from './packTextures';
+import { type ArtCadence, createArtCadence } from './artCadence';
+import { createRenderScaleGovernor } from './renderScale';
 
 interface DeckSyncState {
   readonly active: number;
@@ -76,7 +80,12 @@ export interface PackScene3dHandle {
   setCards(
     cards: readonly ProjectCardData[],
     surfaces: readonly (DemoSurface | null)[],
-    options?: { readonly startOpened?: boolean; readonly activeIndex?: number },
+    options?: {
+      readonly startOpened?: boolean;
+      readonly activeIndex?: number;
+      /** The sealed pack's number in the series (from 1); it picks the pack art on the wrapper. */
+      readonly packNumber?: number;
+    },
   ): void;
   syncDeck(state: DeckSyncState): void;
   dispose(): void;
@@ -84,8 +93,15 @@ export interface PackScene3dHandle {
 
 interface PackScene3dOptions {
   readonly cards: readonly ProjectCardData[];
-  /** One canvas-backed demo per card; rendered as a texture on that card's art window. */
-  readonly surfaces: readonly (DemoSurface | null)[];
+  /**
+   * One canvas-backed demo per card; rendered as a texture on that card's art window. Called once,
+   * when the scene builds its cards.
+   */
+  readonly surfaces: () => readonly (DemoSurface | null)[];
+  /** Makes a card scene at a given resolution: the pack art on the wrapper is a picture of one. */
+  readonly makeScene: SceneMaker;
+  /** The first pack's number in the series (from 1); it picks the pack art on the wrapper. */
+  readonly packNumber: number;
   /** Total cards in the full collector set (for authentic #01/16 card numbering). */
   readonly collectionTotal?: number;
   readonly onTearProgress?: (progress: number) => void;
@@ -140,6 +156,10 @@ interface CardRig {
   hoveredMove: number;
   activeMove: number;
   activeMoveUntil: number;
+  /** When the art was last redrawn, on the scene clock; before any redraw, minus infinity. */
+  artDrawnAt: number;
+  /** The art has taken an input that the very next frame should show. */
+  artDirty: boolean;
 }
 
 const CARD_CORE_DEPTH = 0.016;
@@ -149,6 +169,39 @@ const CARD_RADIUS = 0.104;
 const CAMERA_Z = 8.15;
 const CAMERA_FOV = 32;
 const VISIBLE_HEIGHT = 2 * CAMERA_Z * Math.tan((CAMERA_FOV * Math.PI) / 360);
+const TAU = Math.PI * 2;
+/** How far below the tear seam (pack-local units) a press still grabs the seal. */
+const SEAL_REACH = 0.3;
+const SEAL_REACH_TOUCH = 0.44;
+/** Spin drag: the wrapper turns a little faster than a cylinder rolling under the hand. */
+const SPIN_GAIN = 1.3;
+const SPIN_MAX_PITCH = 0.6;
+const SPIN_MAX_FLING = 16;
+const SPIN_STIFFNESS = 30;
+const SPIN_DAMPING = 8;
+const SEAL_CUE_SECONDS = 0.9;
+/** Per-frame budget for waking compiled shader programs during GPU warm-up. */
+const GPU_BUDGET_MS = 4;
+/** The longest the first sight of the pack is held back for its wrapper picture. */
+const PICTURE_WAIT_MS = 1200;
+/** Setup slices are run back to back for this long before the page gets to paint again. */
+const SLICE_BUDGET_MS = 6;
+/** Above this the image is sharp enough to show full-resolution card faces. */
+const SHARP_SCALE = 1.5;
+
+/** A linked three.js shader program. Its first `getUniforms()` is the blocking "first use". */
+interface LinkedProgram {
+  getUniforms(): unknown;
+}
+
+function isLinkedProgram(value: unknown): value is LinkedProgram {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    'getUniforms' in value &&
+    typeof value.getUniforms === 'function'
+  );
+}
 
 function createRoundedRectShape(w: number, h: number, r: number): Shape {
   const hw = w / 2;
@@ -347,6 +400,34 @@ function makeFaceMaterial(
   });
 }
 
+function makeArtMaterial(map: Texture, rarity: CardRarity, mobile: boolean): CardSurfaceMat {
+  if (mobile) {
+    return new MeshStandardMaterial({
+      map,
+      emissive: new Color('#ffffff'),
+      emissiveMap: map,
+      emissiveIntensity: 0.44,
+      roughness: 0.42,
+      metalness: 0.06,
+      envMapIntensity: 0.55,
+    });
+  }
+  return new MeshPhysicalMaterial({
+    map,
+    emissive: new Color('#ffffff'),
+    emissiveMap: map,
+    emissiveIntensity: rarity === 'ultra-rare' ? 0.48 : 0.42,
+    roughness: rarity === 'ultra-rare' ? 0.32 : 0.42,
+    metalness: 0.06,
+    clearcoat: rarity === 'ultra-rare' ? 0.56 : rarity === 'rare' ? 0.34 : 0.14,
+    clearcoatRoughness: rarity === 'ultra-rare' ? 0.22 : 0.34,
+    iridescence: rarity === 'ultra-rare' ? 0.24 : rarity === 'rare' ? 0.1 : 0,
+    iridescenceIOR: 1.38,
+    iridescenceThicknessRange: [150, 360],
+    envMapIntensity: 0.55,
+  });
+}
+
 function easeOutCubic(t: number): number {
   return 1 - Math.pow(1 - t, 3);
 }
@@ -357,6 +438,12 @@ function easeOutBack(t: number): number {
   return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 }
 
+/**
+ * Mounts the 3D pack scene, or returns null when the browser has no WebGL. Only the WebGL context
+ * is created before this returns. The rest of the setup is a second or more of work on a mid-range
+ * phone, so it runs in slices over the following frames and the page paints in between. Anything
+ * that needs the scene before then runs the slices that are left first.
+ */
 export function mountPackScene3d(
   canvas: HTMLCanvasElement,
   options: PackScene3dOptions,
@@ -364,29 +451,106 @@ export function mountPackScene3d(
   const isMobile =
     typeof window !== 'undefined' &&
     ((window.matchMedia?.('(pointer: coarse)').matches ?? false) || window.innerWidth < 768);
-  const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
 
   let renderer: WebGLRenderer;
   try {
     renderer = new WebGLRenderer({
       canvas,
       alpha: true,
-      antialias: !isMobile || dpr < 1.5,
+      antialias: true,
       powerPreference: isMobile ? 'default' : 'high-performance',
     });
   } catch {
     return null;
   }
 
+  const slices = buildPackScene3d(canvas, renderer, isMobile, options);
+  let scene: PackScene3dHandle | null = null;
+  let ended = false;
+  let pumpFrame = 0;
+  let pumpTimer = 0;
+
+  /** Runs one slice of setup. True once there are none left. */
+  function runSlice(): boolean {
+    if (!ended) {
+      // A slice that throws closes the generator, so it must never be asked for another
+      ended = true;
+      const slice = slices.next();
+      if (slice.done) {
+        scene = slice.value;
+      } else {
+        ended = false;
+      }
+    }
+    return ended;
+  }
+
+  function finish(): PackScene3dHandle | null {
+    window.cancelAnimationFrame(pumpFrame);
+    window.clearTimeout(pumpTimer);
+    let left = !runSlice();
+    while (left) {
+      left = !runSlice();
+    }
+    return scene;
+  }
+
+  // A frame, then a task: the page has painted before each batch of slices
+  function pump(): void {
+    pumpFrame = window.requestAnimationFrame(() => {
+      pumpTimer = window.setTimeout(() => {
+        const deadline = performance.now() + SLICE_BUDGET_MS;
+        let left = !runSlice();
+        while (left && performance.now() < deadline) {
+          left = !runSlice();
+        }
+        if (left) {
+          pump();
+        }
+      }, 0);
+    });
+  }
+  pump();
+
+  return {
+    triggerRip: () => finish()?.triggerRip(),
+    reset: () => finish()?.reset(),
+    setCards: (cards, surfaces, cardOptions) => finish()?.setCards(cards, surfaces, cardOptions),
+    // Before the scene exists there is no deck to bring in line
+    syncDeck: (state) => scene?.syncDeck(state),
+    dispose: () => finish()?.dispose(),
+  };
+}
+
+function* buildPackScene3d(
+  canvas: HTMLCanvasElement,
+  renderer: WebGLRenderer,
+  isMobile: boolean,
+  options: PackScene3dOptions,
+): Generator<undefined, PackScene3dHandle> {
+  const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+  // Sharp to start with; resolution is given up only where it buys frame rate (see renderScale)
+  const renderScale = createRenderScaleGovernor(Math.min(dpr, 2), Math.min(dpr, 1));
+  // Phones get lighter textures, but card faces carry the small print: those only shrink when the
+  // image itself is too coarse to show the difference
+  const compactFaces = isMobile && renderScale.scale < SHARP_SCALE;
+
   let cards = options.cards;
   let cardCount = cards.length;
   const collectionTotal = options.collectionTotal ?? Math.max(1, cardCount);
 
-  renderer.setPixelRatio(Math.min(dpr, isMobile ? 1.25 : 2));
+  // Reading the shader logs back is three blocking round trips to the GPU per program
+  renderer.debug.checkShaderErrors = import.meta.env.DEV;
   renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = SRGBColorSpace;
   renderer.toneMapping = ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.16;
+  // The drawing buffer takes its real size first, while the GPU has nothing else queued: resizing
+  // it blocks until the GPU has caught up, and the canvas painting below gives it plenty to do
+  if (canvas.clientWidth > 0 && canvas.clientHeight > 0) {
+    renderer.setDrawingBufferSize(canvas.clientWidth, canvas.clientHeight, renderScale.scale);
+    yield;
+  }
 
   const scene = new Scene();
   const camera = new PerspectiveCamera(CAMERA_FOV, 1, 0.1, 40);
@@ -394,7 +558,11 @@ export function mountPackScene3d(
 
   const studioEnv = createStudioEnvironment(renderer);
   scene.environment = studioEnv.texture;
-  const textures = createPackTextures(cardCount, isMobile);
+  yield;
+  const textures = createPackTextures(cardCount, isMobile, options.makeScene);
+  let packNumber = options.packNumber;
+  textures.wrap(packNumber);
+  yield;
 
   const ambient = new AmbientLight('#94a3b8', 0.35);
   const keyLight = new DirectionalLight('#f8fafc', 1.85);
@@ -535,13 +703,19 @@ export function mountPackScene3d(
   bodyGroup.add(tearGuideMesh);
 
   // --- Real 3D beveled rounded-corner card meshes: same objects sit in pouch, rise out, and become the deck ---
+  yield;
+  const commonPbr = createCardPbrMaps(isMobile, true, 'common');
+  const rarePbr = createCardPbrMaps(isMobile, true, 'rare');
+  yield;
   const cardPbrByRarity: Record<CardRarity, CardPbrMaps> = {
-    common: createCardPbrMaps(isMobile, true, 'common'),
-    rare: createCardPbrMaps(isMobile, true, 'rare'),
+    common: commonPbr,
+    rare: rarePbr,
     'ultra-rare': createCardPbrMaps(isMobile, true, 'ultra-rare'),
   };
   const cardBackPbr = createCardPbrMaps(isMobile, false, 'rare');
-  const sharedCardBack = createSharedCardBack(isMobile);
+  yield;
+  const sharedCardBack = createSharedCardBack(compactFaces);
+  yield;
   const cardChassisGeo = new ExtrudeGeometry(
     createRoundedRectShape(CARD_W - CARD_BEVEL * 2, CARD_H - CARD_BEVEL * 2, CARD_RADIUS),
     {
@@ -586,6 +760,39 @@ export function mountPackScene3d(
     'ultra-rare': makeEdgeMat('#eac565', 0.96, 0.18, 0.68),
   };
 
+  // One hidden mesh per card shader variant. They are never drawn: they keep every variant compiled
+  // and referenced for the life of the scene, so dealing a new pack never rebuilds a shader program
+  // (three.js deletes a program the moment its last material is disposed).
+  const shaderAnchors = new Group();
+  shaderAnchors.visible = false;
+  const anchorArtGeo = new PlaneGeometry(1, 1);
+  const anchorMats: (CardSurfaceMat | ShaderMaterial)[] = [];
+  for (const rarity of ['common', 'rare', 'ultra-rare'] as const) {
+    const face = makeFaceMaterial(
+      sharedCardBack.texture,
+      cardPbrByRarity[rarity],
+      rarity,
+      isMobile,
+    );
+    const art = makeArtMaterial(sharedCardBack.texture, rarity, isMobile);
+    anchorMats.push(face, art);
+    shaderAnchors.add(new Mesh(cardFaceGeo, face), new Mesh(anchorArtGeo, art));
+  }
+  const holoAnchor = createHoloShaderMaterial('rare');
+  anchorMats.push(holoAnchor);
+  shaderAnchors.add(new Mesh(cardFaceGeo, holoAnchor));
+  scene.add(shaderAnchors);
+
+  // GPU warm-up: nothing is drawn until every shader has compiled off the main thread, and each new
+  // set of cards is drawn once behind the sealed wrapper so the tear never pays for first use.
+  let gpuReady = false;
+  let pictureWaitEnds: number | null = null;
+  let disposed = false;
+  let cardsWarm = false;
+  /** Programs still to be woken, one frame-budget at a time. Null while they are compiling. */
+  let programsToWake: LinkedProgram[] | null = null;
+  const uploadedVersion = new WeakMap<Texture, number>();
+
   let rigs: CardRig[] = [];
 
   function disposeRigs(): void {
@@ -602,135 +809,117 @@ export function mountPackScene3d(
     rigs = [];
   }
 
+  const faceW = CARD_W - CARD_BEVEL * 1.4;
+  const faceH = CARD_H - CARD_BEVEL * 1.4;
+  const artW = (ART_RECT.w / CARD_TEX_W) * faceW;
+  const artH = (ART_RECT.h / CARD_TEX_H) * faceH;
+
+  function buildRig(card: ProjectCardData, i: number, surface: DemoSurface | null): CardRig {
+    const rarity = card.rarity;
+    const cardTextures = createCardTextures(card, i, collectionTotal, {
+      sharedBack: sharedCardBack.texture,
+      compact: compactFaces,
+    });
+    const front = makeFaceMaterial(cardTextures.front, cardPbrByRarity[rarity], rarity, isMobile);
+    const back = makeFaceMaterial(cardTextures.back, cardBackPbr, 'rare', isMobile);
+
+    const group = new Group();
+    const chassisMesh = new Mesh(cardChassisGeo, cardEdgeMatByRarity[rarity]);
+    const frontFaceMesh = new Mesh(cardFaceGeo, front);
+    frontFaceMesh.position.z = CARD_HALF_Z + 0.0006;
+    const backFaceMesh = new Mesh(cardFaceGeo, back);
+    backFaceMesh.position.z = -(CARD_HALF_Z + 0.0006);
+    backFaceMesh.rotation.y = Math.PI;
+    group.add(chassisMesh, frontFaceMesh, backFaceMesh);
+
+    // Smooth GLSL view/tilt-reactive holographic foil shader on Rare & Ultra Rare cards
+    let holoMat: ShaderMaterial | null = null;
+    let holoMesh: Mesh | null = null;
+    if (rarity !== 'common') {
+      holoMat = createHoloShaderMaterial(rarity);
+      holoMesh = new Mesh(cardFaceGeo, holoMat);
+      holoMesh.position.z = CARD_HALF_Z + 0.0014;
+      group.add(holoMesh);
+    }
+
+    cardsGroup.add(group);
+
+    let artTexture: CanvasTexture | null = null;
+    let artMat: CardSurfaceMat | null = null;
+    let artMesh: Mesh | null = null;
+    if (surface) {
+      artTexture = new CanvasTexture(surface.canvas);
+      artTexture.colorSpace = SRGBColorSpace;
+      artTexture.anisotropy = compactFaces ? 4 : 8;
+      artTexture.minFilter = LinearFilter;
+      artMat = makeArtMaterial(artTexture, rarity, isMobile);
+      artMesh = new Mesh(new PlaneGeometry(artW, artH), artMat);
+      artMesh.position.set(
+        ((ART_RECT.x + ART_RECT.w / 2) / CARD_TEX_W - 0.5) * faceW,
+        (0.5 - (ART_RECT.y + ART_RECT.h / 2) / CARD_TEX_H) * faceH,
+        CARD_HALF_Z + 0.0022,
+      );
+      group.add(artMesh);
+    }
+
+    // Paint the first demo frame now; the upload follows while the pack is sealed (see animate)
+    surface?.update(0);
+
+    return {
+      rarity,
+      group,
+      chassisMesh,
+      frontFaceMesh,
+      backFaceMesh,
+      holoMesh,
+      holoMat,
+      surface,
+      artTexture,
+      artMat,
+      artMesh,
+      frontMat: front,
+      backMat: back,
+      textures: cardTextures,
+      x: 0,
+      y: 0,
+      z: 0,
+      rotX: 0,
+      rotY: 0,
+      rotZ: 0,
+      bright: 1,
+      scale: 1,
+      dismissed: false,
+      dismissAge: 0,
+      throwUntil: 0,
+      throwDir: -1,
+      hoveredMove: -1,
+      activeMove: -1,
+      activeMoveUntil: 0,
+      artDrawnAt: Number.NEGATIVE_INFINITY,
+      artDirty: false,
+    };
+  }
+
   function buildRigs(
     nextCards: readonly ProjectCardData[],
     nextSurfaces: readonly (DemoSurface | null)[],
-    initGpu = false,
   ): void {
     disposeRigs();
     cards = nextCards;
     cardCount = cards.length;
-    const faceW = CARD_W - CARD_BEVEL * 1.4;
-    const faceH = CARD_H - CARD_BEVEL * 1.4;
-    const artW = (ART_RECT.w / CARD_TEX_W) * faceW;
-    const artH = (ART_RECT.h / CARD_TEX_H) * faceH;
-
-    rigs = cards.map((card, i) => {
-      const rarity = card.rarity;
-      const cardTextures = createCardTextures(card, i, collectionTotal, {
-        sharedBack: sharedCardBack.texture,
-        compact: isMobile,
-      });
-      const front = makeFaceMaterial(cardTextures.front, cardPbrByRarity[rarity], rarity, isMobile);
-      const back = makeFaceMaterial(cardTextures.back, cardBackPbr, 'rare', isMobile);
-
-      const group = new Group();
-      const chassisMesh = new Mesh(cardChassisGeo, cardEdgeMatByRarity[rarity]);
-      const frontFaceMesh = new Mesh(cardFaceGeo, front);
-      frontFaceMesh.position.z = CARD_HALF_Z + 0.0006;
-      const backFaceMesh = new Mesh(cardFaceGeo, back);
-      backFaceMesh.position.z = -(CARD_HALF_Z + 0.0006);
-      backFaceMesh.rotation.y = Math.PI;
-      group.add(chassisMesh, frontFaceMesh, backFaceMesh);
-
-      // Smooth GLSL view/tilt-reactive holographic foil shader on Rare & Ultra Rare cards
-      let holoMat: ShaderMaterial | null = null;
-      let holoMesh: Mesh | null = null;
-      if (rarity !== 'common') {
-        holoMat = createHoloShaderMaterial(rarity);
-        holoMesh = new Mesh(cardFaceGeo, holoMat);
-        holoMesh.position.z = CARD_HALF_Z + 0.0014;
-        group.add(holoMesh);
-      }
-
-      cardsGroup.add(group);
-
-      const surface = nextSurfaces[i] ?? null;
-      let artTexture: CanvasTexture | null = null;
-      let artMat: CardSurfaceMat | null = null;
-      let artMesh: Mesh | null = null;
-      if (surface) {
-        artTexture = new CanvasTexture(surface.canvas);
-        artTexture.colorSpace = SRGBColorSpace;
-        artTexture.anisotropy = isMobile ? 4 : 8;
-        artTexture.minFilter = LinearFilter;
-        artMat = isMobile
-          ? new MeshStandardMaterial({
-              map: artTexture,
-              emissive: new Color('#ffffff'),
-              emissiveMap: artTexture,
-              emissiveIntensity: 0.44,
-              roughness: 0.42,
-              metalness: 0.06,
-              envMapIntensity: 0.55,
-            })
-          : new MeshPhysicalMaterial({
-              map: artTexture,
-              emissive: new Color('#ffffff'),
-              emissiveMap: artTexture,
-              emissiveIntensity: rarity === 'ultra-rare' ? 0.48 : 0.42,
-              roughness: rarity === 'ultra-rare' ? 0.32 : 0.42,
-              metalness: 0.06,
-              clearcoat: rarity === 'ultra-rare' ? 0.56 : rarity === 'rare' ? 0.34 : 0.14,
-              clearcoatRoughness: rarity === 'ultra-rare' ? 0.22 : 0.34,
-              iridescence: rarity === 'ultra-rare' ? 0.24 : rarity === 'rare' ? 0.1 : 0,
-              iridescenceIOR: 1.38,
-              iridescenceThicknessRange: [150, 360],
-              envMapIntensity: 0.55,
-            });
-        artMesh = new Mesh(new PlaneGeometry(artW, artH), artMat);
-        artMesh.position.set(
-          ((ART_RECT.x + ART_RECT.w / 2) / CARD_TEX_W - 0.5) * faceW,
-          (0.5 - (ART_RECT.y + ART_RECT.h / 2) / CARD_TEX_H) * faceH,
-          CARD_HALF_Z + 0.0022,
-        );
-        group.add(artMesh);
-      }
-
-      if (initGpu) {
-        surface?.update(0);
-        renderer.initTexture(cardTextures.front);
-        if (artTexture) {
-          artTexture.needsUpdate = true;
-          renderer.initTexture(artTexture);
-        }
-      }
-
-      return {
-        rarity,
-        group,
-        chassisMesh,
-        frontFaceMesh,
-        backFaceMesh,
-        holoMesh,
-        holoMat,
-        surface,
-        artTexture,
-        artMat,
-        artMesh,
-        frontMat: front,
-        backMat: back,
-        textures: cardTextures,
-        x: 0,
-        y: 0,
-        z: 0,
-        rotX: 0,
-        rotY: 0,
-        rotZ: 0,
-        bright: 1,
-        scale: 1,
-        dismissed: false,
-        dismissAge: 0,
-        throwUntil: 0,
-        throwDir: -1,
-        hoveredMove: -1,
-        activeMove: -1,
-        activeMoveUntil: 0,
-      };
-    });
+    rigs = cards.map((card, i) => buildRig(card, i, nextSurfaces[i] ?? null));
+    cardsWarm = false;
   }
 
-  buildRigs(cards, options.surfaces, false);
+  yield;
+  const firstSurfaces = options.surfaces();
+  for (const [i, card] of cards.entries()) {
+    yield;
+    rigs.push(buildRig(card, i, firstSurfaces[i] ?? null));
+  }
+  // The last slice. Nothing below may yield: the listeners it attaches reach into state that is
+  // only set up further down.
+  yield;
 
   /** Pose of card i while still inside the pouch (index 0 is on top / nearest the camera). */
   function pouchPose(i: number): { x: number; y: number; z: number; rotZ: number } {
@@ -799,31 +988,73 @@ export function mountPackScene3d(
     }
   }
 
-  const demoInterval = isMobile ? 1 / 16 : 1 / 30;
-  let lastDemoUpdate = -1;
-  let demoDirty = true;
+  // How often the art is redrawn (see artCadence). The stack has one live card and the spread has
+  // all of them, so each layout learns its own pace.
+  const artFullInterval = isMobile ? 1 / 16 : 1 / 30;
+  const stackCadence = createArtCadence(artFullInterval);
+  const spreadCadence = createArtCadence(artFullInterval);
+  const artDue: CardRig[] = [];
 
-  function updateDemos(): void {
-    const shouldRedraw = demoDirty || clockTime - lastDemoUpdate >= demoInterval;
-    if (shouldRedraw) {
-      lastDemoUpdate = clockTime;
-      demoDirty = false;
+  function artCadence(): ArtCadence {
+    return deckLayout === 'spread' ? spreadCadence : stackCadence;
+  }
+
+  /** The visitor did something to this card's art: show it at once, or as soon as the pace allows. */
+  function touchArt(index: number): void {
+    const cadence = artCadence();
+    cadence.wake();
+    const rig = rigs[index];
+    if (rig && cadence.level === 'live') {
+      rig.artDirty = true;
     }
+  }
+
+  function redrawArt(rig: CardRig): void {
+    if (rig.surface && rig.artTexture) {
+      rig.surface.update(clockTime * 1000);
+      rig.artTexture.needsUpdate = true;
+    }
+    rig.artDrawnAt = clockTime;
+    rig.artDirty = false;
+  }
+
+  function updateDemos(dt: number): void {
+    const interval = artCadence().interval;
+    artDue.length = 0;
+    let liveCards = 0;
     rigs.forEach((rig, i) => {
       if (rig.activeMove >= 0 && clockTime >= rig.activeMoveUntil) {
         rig.activeMove = -1;
         rig.textures.setMoveState(rig.hoveredMove, -1);
       }
-      if (!shouldRedraw) {
-        return;
-      }
       const live =
         rig.group.visible && !deckFlipped.has(i) && (deckLayout === 'spread' || i === deckActive);
-      if (live && rig.surface && rig.artTexture) {
-        rig.surface.update(clockTime * 1000);
-        rig.artTexture.needsUpdate = true;
+      if (!live || !rig.surface || !rig.artTexture) {
+        return;
+      }
+      liveCards += 1;
+      if (rig.artDirty || rig.artDrawnAt === Number.NEGATIVE_INFINITY) {
+        redrawArt(rig);
+      } else if (clockTime - rig.artDrawnAt >= interval) {
+        artDue.push(rig);
       }
     });
+    // Cards that fall due together are spread over the next frames, the stalest first, so their
+    // redraws arrive as a steady trickle and not as one long frame
+    let turns = Math.max(1, Math.ceil((liveCards * dt) / interval));
+    while (turns > 0 && artDue.length > 0) {
+      let stalest = 0;
+      for (const [at, rig] of artDue.entries()) {
+        if (rig.artDrawnAt < (artDue[stalest]?.artDrawnAt ?? 0)) {
+          stalest = at;
+        }
+      }
+      const [rig] = artDue.splice(stalest, 1);
+      if (rig) {
+        redrawArt(rig);
+      }
+      turns -= 1;
+    }
   }
 
   // Tear sparks
@@ -891,6 +1122,22 @@ export function mountPackScene3d(
   let targetRotY = 0;
   let curRotX = 0;
   let curRotY = 0;
+
+  // Pack spin drag: a press anywhere off the seal turns the pack in the hand
+  let spinDragging = false;
+  let spinPointerId = -1;
+  let spinDragLocked = false;
+  let spinDragStartX = 0;
+  let spinDragStartY = 0;
+  let spinDragMoved = 0;
+  let spinStartYaw = 0;
+  let spinStartPitch = 0;
+  let spinYaw = 0;
+  let spinPitch = 0;
+  let spinVelYaw = 0;
+  let spinLastX = 0;
+  let spinLastTime = 0;
+  let sealCueUntil = 0;
 
   // Pack tear drag (tearOriginDir: 1 = left-to-right, -1 = right-to-left)
   let draggingTear = false;
@@ -1009,6 +1256,11 @@ export function mountPackScene3d(
     }
     phase = 'ripping';
     ripAutoSpeed = 1.65;
+    endSpinDrag();
+    spinVelYaw = 0;
+    sealCueUntil = 0;
+    tearGuideMesh.scale.y = 1;
+    canvas.style.cursor = 'default';
   }
 
   function reset(): void {
@@ -1023,6 +1275,12 @@ export function mountPackScene3d(
     tearDetachedElapsed = 0;
     openedNotified = false;
     draggingTear = false;
+    endSpinDrag();
+    spinYaw = 0;
+    spinPitch = 0;
+    spinVelYaw = 0;
+    sealCueUntil = 0;
+    tearGuideMesh.scale.y = 1;
     cardDragIndex = -1;
     cardDragActive = false;
     hoverIndex = -1;
@@ -1069,15 +1327,22 @@ export function mountPackScene3d(
   function setCards(
     nextCards: readonly ProjectCardData[],
     nextSurfaces: readonly (DemoSurface | null)[],
-    opts?: { readonly startOpened?: boolean; readonly activeIndex?: number },
+    opts?: {
+      readonly startOpened?: boolean;
+      readonly activeIndex?: number;
+      readonly packNumber?: number;
+    },
   ): void {
-    buildRigs(nextCards, nextSurfaces, true);
+    buildRigs(nextCards, nextSurfaces);
+    if (!opts?.startOpened && opts?.packNumber !== undefined) {
+      packNumber = opts.packNumber;
+      textures.wrap(packNumber);
+    }
     hoverIndex = -1;
     artHoverIndex = -1;
     moveHoverCard = -1;
     pressArt = null;
     pressMove = null;
-    demoDirty = true;
 
     if (opts?.startOpened) {
       phase = 'deck';
@@ -1128,7 +1393,8 @@ export function mountPackScene3d(
     }
     const canvasW = canvas.clientWidth > 0 ? canvas.clientWidth : stage.width;
     const canvasH = canvas.clientHeight > 0 ? canvas.clientHeight : stage.height;
-    renderer.setSize(canvasW, canvasH, false);
+    // Size and pixel ratio in one call: every change of the drawing buffer blocks on the GPU
+    renderer.setDrawingBufferSize(canvasW, canvasH, renderScale.scale);
     // Keep the nominal stage height mapped to VISIBLE_HEIGHT so bleed margins expand the frustum without scaling the pack/cards
     const canvasVisibleH = VISIBLE_HEIGHT * (canvasH / stage.height);
     camera.fov = (2 * Math.atan(canvasVisibleH / (2 * CAMERA_Z)) * 180) / Math.PI;
@@ -1145,7 +1411,13 @@ export function mountPackScene3d(
     pointerNdc.y = -(((clientY - rect.top) / rect.height) * 2 - 1);
   };
 
-  const hitPack = (): { hit: boolean; nearTear: boolean; hitU: number } => {
+  const packLocalHit = new Vector3();
+
+  /**
+   * Where the pointer meets the wrapper, in pack-local space so the answer holds while the pack is
+   * scaled, floating or turned. `nearTear` is the seal: the tear strip plus a short reach below it.
+   */
+  const hitPack = (touch = false): { hit: boolean; nearTear: boolean; hitU: number } => {
     raycaster.setFromCamera(pointerNdc, camera);
     const hits = raycaster.intersectObjects(
       [bodyFrontMesh, bodyBackMesh, tearFrontMesh, tearBackMesh],
@@ -1156,10 +1428,24 @@ export function mountPackScene3d(
       return { hit: false, nearTear: false, hitU: 0.5 };
     }
     const isTearMesh = first.object === tearFrontMesh || first.object === tearBackMesh;
-    const localY = first.point.y - packRoot.position.y;
-    const hitU = Math.max(0, Math.min(1, first.point.x / PACK_DIMS.width + 0.5));
-    return { hit: true, nearTear: isTearMesh || localY > tearSeamY - 0.36, hitU };
+    packRoot.worldToLocal(packLocalHit.copy(first.point));
+    const hitU = Math.max(0, Math.min(1, packLocalHit.x / PACK_DIMS.width + 0.5));
+    const reach = touch ? SEAL_REACH_TOUCH : SEAL_REACH;
+    return { hit: true, nearTear: isTearMesh || packLocalHit.y > tearSeamY - reach, hitU };
   };
+
+  /** The seal can only be torn while the front of the pack faces the viewer. */
+  const packFacesFront = (): boolean => Math.cos(curRotY + spinYaw) > 0.35;
+
+  /** Screen pixels per radian of spin: the wrapper rolls under the pointer like a held cylinder. */
+  const spinPxPerRad = (): number =>
+    Math.max(48, (PACK_DIMS.width * packScale * pxPerWorld()) / 2 / SPIN_GAIN);
+
+  function endSpinDrag(): void {
+    spinDragging = false;
+    spinPointerId = -1;
+    spinDragLocked = false;
+  }
 
   function isCardInteractive(index: number): boolean {
     if (deckDismissed.has(index)) {
@@ -1306,7 +1592,7 @@ export function mountPackScene3d(
             artHoverIndex = hit.index;
           }
           rigs[hit.index]?.surface?.pointer(hit.art.x, hit.art.y, 'move');
-          demoDirty = true;
+          touchArt(hit.index);
           canvas.style.cursor = 'pointer';
         } else if (hit.moveIndex >= 0) {
           leaveArt();
@@ -1334,6 +1620,49 @@ export function mountPackScene3d(
         hoverPoint = null;
         canvas.style.cursor = hit ? 'pointer' : 'default';
       }
+      return;
+    }
+
+    if (spinDragging && phase === 'sealed' && e.pointerId === spinPointerId) {
+      spinDragMoved = Math.max(
+        spinDragMoved,
+        Math.hypot(e.clientX - spinDragStartX, e.clientY - spinDragStartY),
+      );
+      if (!spinDragLocked) {
+        const dx0 = e.clientX - spinDragStartX;
+        const dy0 = e.clientY - spinDragStartY;
+        if (Math.abs(dy0) > 10 && Math.abs(dy0) > Math.abs(dx0)) {
+          // Vertical scroll gesture on mobile: let go so the page scrolls freely
+          endSpinDrag();
+          return;
+        }
+        if (Math.abs(dx0) > 10 && Math.abs(dx0) >= Math.abs(dy0) * 1.15) {
+          spinDragLocked = true;
+          canvas.setPointerCapture?.(e.pointerId);
+          // Re-base on the lock point so the pack does not jump by the threshold
+          spinDragStartX = e.clientX;
+          spinDragStartY = e.clientY;
+          spinLastX = e.clientX;
+          spinLastTime = performance.now();
+        } else {
+          return;
+        }
+      }
+      const pxPerRad = spinPxPerRad();
+      spinYaw = spinStartYaw + (e.clientX - spinDragStartX) / pxPerRad;
+      spinPitch = Math.max(
+        -SPIN_MAX_PITCH,
+        Math.min(SPIN_MAX_PITCH, spinStartPitch + ((e.clientY - spinDragStartY) / pxPerRad) * 0.6),
+      );
+      // Low-passed hand speed, kept for the fling on release
+      const now = performance.now();
+      const stepMs = Math.max(1, now - spinLastTime);
+      const instant = ((e.clientX - spinLastX) / pxPerRad / stepMs) * 1000;
+      spinVelYaw += (instant - spinVelYaw) * Math.min(1, stepMs / 50);
+      spinLastX = e.clientX;
+      spinLastTime = now;
+      targetRotX = 0;
+      targetRotY = 0;
       return;
     }
 
@@ -1384,7 +1713,8 @@ export function mountPackScene3d(
       targetRotY = pointerNdc.x * 0.42;
       targetRotX = -pointerNdc.y * 0.22;
       const info = hitPack();
-      canvas.style.cursor = info.nearTear ? 'ew-resize' : info.hit ? 'pointer' : 'default';
+      canvas.style.cursor =
+        info.nearTear && packFacesFront() ? 'ew-resize' : info.hit ? 'grab' : 'default';
     } else {
       canvas.style.cursor = 'default';
     }
@@ -1394,8 +1724,30 @@ export function mountPackScene3d(
     const isTouch = e.pointerType === 'touch';
     updatePointerNdc(e.clientX, e.clientY);
     if (phase === 'sealed') {
-      const packHit = hitPack();
+      if (!gpuReady) {
+        return;
+      }
+      const packHit = hitPack(isTouch);
       if (!packHit.hit) {
+        return;
+      }
+      if (!packHit.nearTear || !packFacesFront()) {
+        // Off the seal the pack is only held: the drag turns it, it never tears
+        spinDragging = true;
+        spinPointerId = e.pointerId;
+        spinDragStartX = e.clientX;
+        spinDragStartY = e.clientY;
+        spinDragMoved = 0;
+        spinDragLocked = !isTouch;
+        spinStartYaw = spinYaw;
+        spinStartPitch = spinPitch;
+        spinVelYaw = 0;
+        spinLastX = e.clientX;
+        spinLastTime = performance.now();
+        if (!isTouch) {
+          canvas.setPointerCapture?.(e.pointerId);
+          canvas.style.cursor = 'grabbing';
+        }
         return;
       }
       draggingTear = true;
@@ -1441,6 +1793,25 @@ export function mountPackScene3d(
 
   const onPointerUp = (e: PointerEvent): void => {
     const isTouch = e.pointerType === 'touch';
+    if (spinDragging && e.pointerId === spinPointerId) {
+      endSpinDrag();
+      if (canvas.hasPointerCapture?.(e.pointerId)) {
+        canvas.releasePointerCapture?.(e.pointerId);
+      }
+      // A hand that stopped before letting go sets the pack down; a moving one flings it
+      if (performance.now() - spinLastTime > 90) {
+        spinVelYaw = 0;
+      }
+      spinVelYaw = Math.max(-SPIN_MAX_FLING, Math.min(SPIN_MAX_FLING, spinVelYaw));
+      if (phase === 'sealed' && spinDragMoved < (isTouch ? 18 : 10)) {
+        // A plain press on the wrapper opens nothing: point at the seal instead
+        sealCueUntil = clockTime + SEAL_CUE_SECONDS;
+      }
+      if (!isTouch) {
+        canvas.style.cursor = 'grab';
+      }
+      return;
+    }
     if (draggingTear && e.pointerId === tearPointerId) {
       draggingTear = false;
       tearPointerId = -1;
@@ -1485,7 +1856,7 @@ export function mountPackScene3d(
     if (moved < tapSlop) {
       if (pressed) {
         rigs[pressed.index]?.surface?.pointer(pressed.x, pressed.y, 'click');
-        demoDirty = true;
+        touchArt(pressed.index);
       } else if (pressedMove) {
         const rig = rigs[pressedMove.index];
         if (rig) {
@@ -1493,7 +1864,7 @@ export function mountPackScene3d(
           rig.activeMoveUntil = clockTime + 1.15;
           rig.textures.setMoveState(rig.hoveredMove, rig.activeMove);
           rig.surface?.triggerMove?.(pressedMove.moveIndex);
-          demoDirty = true;
+          touchArt(pressedMove.index);
         }
       } else if (deckLayout === 'stack' && index !== deckActive) {
         options.onSelect(index);
@@ -1504,6 +1875,10 @@ export function mountPackScene3d(
   };
 
   const onPointerCancel = (e: PointerEvent): void => {
+    if (spinDragging && e.pointerId === spinPointerId) {
+      endSpinDrag();
+      spinVelYaw = 0;
+    }
     if (draggingTear && e.pointerId === tearPointerId) {
       draggingTear = false;
       tearPointerId = -1;
@@ -1553,36 +1928,118 @@ export function mountPackScene3d(
   resize();
   placeCardsInPouch();
 
-  // Pre-compile all pack + card shaders and upload textures upfront so opening the booster never freezes
-  cardsGroup.visible = true;
-  for (const rig of rigs) {
-    rig.surface?.update(0);
-    if (rig.artTexture) {
-      rig.artTexture.needsUpdate = true;
-    }
-  }
-  renderer.compile(scene, camera);
-  renderer.initTexture(textures.frontMap);
-  renderer.initTexture(textures.backMap);
-  renderer.initTexture(textures.roughnessMap);
-  renderer.initTexture(textures.metalnessMap);
-  renderer.initTexture(textures.normalMap);
+  // Textures every card shares. The sealed pack hides them, so they are uploaded ahead of the
+  // tear, one per frame. The wrapper's own maps go up with the first frame that draws it.
+  const sharedTextures: Texture[] = [
+    sharedCardBack.texture,
+    cardBackPbr.roughnessMap,
+    cardBackPbr.metalnessMap,
+    cardBackPbr.normalMap,
+  ];
   for (const pbr of Object.values(cardPbrByRarity)) {
-    renderer.initTexture(pbr.roughnessMap);
-    renderer.initTexture(pbr.metalnessMap);
-    renderer.initTexture(pbr.normalMap);
+    sharedTextures.push(pbr.roughnessMap, pbr.metalnessMap, pbr.normalMap);
   }
-  renderer.initTexture(cardBackPbr.roughnessMap);
-  renderer.initTexture(cardBackPbr.metalnessMap);
-  renderer.initTexture(cardBackPbr.normalMap);
-  renderer.initTexture(sharedCardBack.texture);
-  for (const rig of rigs) {
-    renderer.initTexture(rig.textures.front);
-    if (rig.artTexture) {
-      renderer.initTexture(rig.artTexture);
+
+  function uploadIfStale(texture: Texture): boolean {
+    if (uploadedVersion.get(texture) === texture.version) {
+      return false;
     }
+    renderer.initTexture(texture);
+    uploadedVersion.set(texture, texture.version);
+    return true;
   }
-  cardsGroup.visible = false;
+
+  /**
+   * Uploads one texture that is not being drawn yet, so a freshly dealt pack reaches the GPU while
+   * it is still sealed. One per frame: the copy and its mipmaps are paid in the GPU process, where
+   * a main-thread time budget cannot see them, and a batch of them still drops a frame.
+   * Returns true if it uploaded one, so more may be waiting.
+   */
+  function uploadNextTexture(): boolean {
+    for (const texture of sharedTextures) {
+      if (uploadIfStale(texture)) {
+        return true;
+      }
+    }
+    const cardsDrawn = cardsGroup.visible;
+    for (const rig of rigs) {
+      // The renderer uploads whatever it draws; only hidden cards need the head start
+      if (cardsDrawn && rig.group.visible) {
+        continue;
+      }
+      if (uploadIfStale(rig.textures.front)) {
+        return true;
+      }
+      if (rig.artTexture && uploadIfStale(rig.artTexture)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  // GPU warm-up, staged so it never holds the main thread for long:
+  //  1. compile every shader in the GPU process, and make no call that waits on it meanwhile;
+  //  2. wake the linked programs a few ms per frame, then show the sealed pack;
+  //  3. upload the hidden card textures one per frame, then draw the cards once behind the wrapper.
+  // A blocking first use of the PBR programs used to freeze the page for about a second at load,
+  // and the card programs and textures did it again on the first frame of every tear.
+  canvas.style.opacity = '0';
+  canvas.style.transition = 'opacity 0.35s ease';
+
+  function onShadersCompiled(): void {
+    if (disposed || programsToWake !== null) {
+      return;
+    }
+    const programs = new Set<LinkedProgram>();
+    scene.traverse((object) => {
+      if (!(object instanceof Mesh || object instanceof Points)) {
+        return;
+      }
+      const material: unknown = object.material;
+      // three.js keeps each material's program in its property map; if a release moves it, the
+      // programs simply wake on first draw as they did before.
+      const props = renderer.properties.get(material);
+      if (typeof props === 'object' && props !== null && 'currentProgram' in props) {
+        const program: unknown = props.currentProgram;
+        if (isLinkedProgram(program)) {
+          programs.add(program);
+        }
+      }
+    });
+    programsToWake = [...programs];
+  }
+  void renderer.compileAsync(scene, camera).then(onShadersCompiled);
+  // If the driver never reports completion, carry on and let first use do the waiting
+  const compileFallback = window.setTimeout(onShadersCompiled, 6000);
+
+  /** Runs one frame's share of the warm-up. Returns true while textures are still uploading. */
+  function advanceGpuWarmup(): boolean {
+    if (programsToWake === null) {
+      return true;
+    }
+    if (programsToWake.length > 0) {
+      const deadline = performance.now() + GPU_BUDGET_MS;
+      while (programsToWake.length > 0 && performance.now() < deadline) {
+        programsToWake.pop()?.getUniforms();
+      }
+      return true;
+    }
+    if (!gpuReady) {
+      // The wrapper's picture is usually printed by now. On a slow phone it may not be: wait for
+      // it a moment, so the pack never shows up bare and then changes.
+      const now = performance.now();
+      pictureWaitEnds ??= now + PICTURE_WAIT_MS;
+      if (!textures.pictured() && now < pictureWaitEnds) {
+        return true;
+      }
+      // This frame draws the sealed pack for the first time and uploads its maps; start the
+      // card uploads on the next one.
+      gpuReady = true;
+      canvas.style.opacity = '1';
+      return true;
+    }
+    return uploadNextTexture();
+  }
 
   function syncDeck(state: DeckSyncState): void {
     const previousActive = deckActive;
@@ -1592,6 +2049,9 @@ export function mountPackScene3d(
     deckLayout = state.layout;
     deckFlipped = state.flipped;
     deckDismissed = nextDismissed;
+    // A sync follows something the visitor did to the deck, so art that is held still plays for a
+    // moment on the card they turned to
+    artCadence().wake();
 
     let newlyDismissed = false;
     rigs.forEach((rig, i) => {
@@ -1646,6 +2106,35 @@ export function mountPackScene3d(
           incoming.rotZ = -0.3;
         }
       }
+    }
+  }
+
+  /**
+   * Off the hand, the pack glides on its release speed and a damped spring brings it back to face
+   * the viewer by the nearest full turn, so the seal is always where the tear expects it.
+   */
+  function settleSpin(dt: number): void {
+    if (spinDragging || (spinYaw === 0 && spinPitch === 0 && spinVelYaw === 0)) {
+      return;
+    }
+    const home = Math.round(spinYaw / TAU) * TAU;
+    if (phase === 'sealed') {
+      spinVelYaw += (-SPIN_STIFFNESS * (spinYaw - home) - SPIN_DAMPING * spinVelYaw) * dt;
+      spinYaw += spinVelYaw * dt;
+    } else {
+      // Once the rip has started there is no time to swing: ease straight home
+      spinVelYaw = 0;
+      spinYaw += (home - spinYaw) * Math.min(1, dt * 10);
+    }
+    spinPitch += (0 - spinPitch) * Math.min(1, dt * 7);
+    if (
+      Math.abs(spinYaw - home) < 0.002 &&
+      Math.abs(spinVelYaw) < 0.02 &&
+      Math.abs(spinPitch) < 0.002
+    ) {
+      spinYaw = 0;
+      spinPitch = 0;
+      spinVelYaw = 0;
     }
   }
 
@@ -1747,36 +2236,46 @@ export function mountPackScene3d(
       glareLight.intensity += (0 - glareLight.intensity) * k;
     }
 
-    updateDemos();
+    updateDemos(dt);
   }
 
   let rafId = 0;
   let lastNow = performance.now();
 
   function animate(now: number): void {
-    const dt = Math.min(0.05, Math.max(0.001, (now - lastNow) * 0.001));
+    const frameMs = now - lastNow;
+    const dt = Math.min(0.05, Math.max(0.001, frameMs * 0.001));
     lastNow = now;
     clockTime += dt;
 
     if (phase === 'sealed') {
       const idleFloatY = Math.sin(clockTime * 1.45) * 0.085;
-      const idleRotY = pointerHover ? 0 : Math.sin(clockTime * 0.72) * 0.14;
-      const idleRotX = pointerHover ? 0 : Math.cos(clockTime * 0.95) * 0.05;
+      const held = pointerHover || spinDragging;
+      const idleRotY = held ? 0 : Math.sin(clockTime * 0.72) * 0.14;
+      const idleRotX = held ? 0 : Math.cos(clockTime * 0.95) * 0.05;
       packRoot.position.y = idleFloatY;
       curRotX += (targetRotX + idleRotX - curRotX) * Math.min(1, dt * 8);
       curRotY += (targetRotY + idleRotY - curRotY) * Math.min(1, dt * 8);
-      packRoot.rotation.set(curRotX, curRotY, 0);
+      settleSpin(dt);
+      packRoot.rotation.set(curRotX + spinPitch, curRotY + spinYaw, 0);
 
       if (!draggingTear && tearProgress > 0) {
         tearProgress = Math.max(0, tearProgress - dt * 2.4);
         updateTearMeshes(tearProgress);
       }
-      guideMat.opacity = 0.28 + 0.26 * (0.5 + 0.5 * Math.sin(clockTime * 3.1));
+      // A press that missed the seal flares the tear line for a moment
+      const cue = Math.max(0, (sealCueUntil - clockTime) / SEAL_CUE_SECONDS);
+      guideMat.opacity = Math.min(
+        1,
+        0.28 + 0.26 * (0.5 + 0.5 * Math.sin(clockTime * 3.1)) + cue * 0.6,
+      );
+      tearGuideMesh.scale.y = 1 + cue * 2.4;
       shadowMesh.scale.setScalar(packScale * (1 - idleFloatY * 0.35));
     } else if (phase === 'ripping') {
       curRotX += (-0.06 - curRotX) * Math.min(1, dt * 9);
       curRotY += (tearOriginDir * 0.14 - curRotY) * Math.min(1, dt * 9);
-      packRoot.rotation.set(curRotX, curRotY, 0);
+      settleSpin(dt);
+      packRoot.rotation.set(curRotX + spinPitch, curRotY + spinYaw, 0);
 
       const accel = tearProgress < 0.14 ? 0.72 : 1.45;
       tearProgress += dt * ripAutoSpeed * accel;
@@ -1796,7 +2295,8 @@ export function mountPackScene3d(
 
       curRotX += (0 - curRotX) * Math.min(1, dt * 7);
       curRotY += (0 - curRotY) * Math.min(1, dt * 7);
-      packRoot.rotation.set(curRotX, curRotY, 0);
+      settleSpin(dt);
+      packRoot.rotation.set(curRotX + spinPitch, curRotY + spinYaw, 0);
       packRoot.position.y += (0 - packRoot.position.y) * Math.min(1, dt * 7);
 
       tearGroup.position.x = tearOriginDir * tearDetachedElapsed * 2.4;
@@ -1837,6 +2337,9 @@ export function mountPackScene3d(
 
       if (t >= 1) {
         phase = 'presenting';
+        spinYaw = 0;
+        spinPitch = 0;
+        spinVelYaw = 0;
         presentElapsed = 0;
         presentStartPackScale = packRoot.scale.x;
         tearGroup.visible = false;
@@ -1868,7 +2371,7 @@ export function mountPackScene3d(
         rig.bright = 1 + (pose.brightness - 1) * e;
         applyRig(rig);
       });
-      updateDemos();
+      updateDemos(dt);
 
       if (t >= 1) {
         phase = 'deck';
@@ -1908,7 +2411,41 @@ export function mountPackScene3d(
       posAttr.needsUpdate = true;
     }
 
-    renderer.render(scene, camera);
+    const uploadsLeft = advanceGpuWarmup();
+    if (gpuReady) {
+      // Only frames of a settled scene say what rendering costs: not uploads, not the opening
+      const settled = !uploadsLeft && (phase === 'sealed' || phase === 'deck');
+      if (settled) {
+        renderScale.frame(frameMs);
+      } else {
+        renderScale.skip();
+      }
+      // The art is judged after the resolution, and only on frames that show cards
+      const deckSteady = settled && phase === 'deck' && renderScale.resting;
+      const cadence = artCadence();
+      cadence.frame(frameMs, deckSteady);
+      (cadence === stackCadence ? spreadCadence : stackCadence).frame(frameMs, false);
+      if (renderScale.scale !== renderer.getPixelRatio()) {
+        renderer.setPixelRatio(renderScale.scale);
+      }
+      // New cards get one frame inside the sealed pouch, hidden by the wrapper: it binds their
+      // materials and programs now, so the frame that first shows them during a tear is ordinary.
+      const warmCards = !cardsWarm && !uploadsLeft && phase === 'sealed' && !cardsGroup.visible;
+      if (warmCards) {
+        cardsGroup.visible = true;
+      }
+      renderer.render(scene, camera);
+      if (warmCards) {
+        cardsGroup.visible = false;
+      }
+      if (warmCards || cardsGroup.visible) {
+        cardsWarm = true;
+      }
+    }
+    if (warmingUp && gpuReady && !uploadsLeft && cardsWarm) {
+      warmingUp = false;
+      syncLoop();
+    }
     if (running) {
       rafId = window.requestAnimationFrame(animate);
     } else {
@@ -1919,11 +2456,18 @@ export function mountPackScene3d(
   let inView = true;
   let tabVisible = typeof document === 'undefined' ? true : !document.hidden;
   let running = false;
+  /**
+   * The first GPU warm-up runs even while the pack is off screen (on a phone it starts well below
+   * the fold), so the pack is ready by the time it is scrolled to. After that the scene only runs
+   * while it can be seen.
+   */
+  let warmingUp = true;
 
   function syncLoop(): void {
-    const shouldRun = inView && tabVisible;
+    const shouldRun = tabVisible && (inView || warmingUp);
     if (shouldRun && !running) {
       running = true;
+      renderScale.skip();
       lastNow = performance.now();
       rafId = window.requestAnimationFrame(animate);
     } else if (!shouldRun && running) {
@@ -1964,6 +2508,8 @@ export function mountPackScene3d(
     setCards,
     syncDeck,
     dispose(): void {
+      disposed = true;
+      window.clearTimeout(compileFallback);
       running = false;
       if (rafId !== 0) {
         window.cancelAnimationFrame(rafId);
@@ -1986,6 +2532,10 @@ export function mountPackScene3d(
       guideGeo.dispose();
       cardChassisGeo.dispose();
       cardFaceGeo.dispose();
+      anchorArtGeo.dispose();
+      for (const anchorMat of anchorMats) {
+        anchorMat.dispose();
+      }
       for (const pbr of Object.values(cardPbrByRarity)) {
         pbr.dispose();
       }

@@ -16,6 +16,24 @@ export interface OrbitRotation {
   readonly pitch: number;
 }
 
+/**
+ * Optional framing of the projected scene. Omitted fields keep the classic centred framing, so
+ * callers that do not care (and the unit tests) get the same picture as before.
+ */
+export interface ProjectionView {
+  /** Horizontal position of the scene centre, as a fraction of the viewport width. */
+  readonly centerX?: number;
+  /** Vertical position of the scene centre, as a fraction of the viewport height. */
+  readonly centerY?: number;
+  /** Magnification applied on top of the viewport fit. */
+  readonly zoom?: number;
+  /**
+   * Turns the picture a quarter turn so the scene's long axis runs down the screen instead of
+   * across it. Used on phones, where the canvas is taller than it is wide.
+   */
+  readonly portrait?: boolean;
+}
+
 export interface ProjectedNode<T extends SpatialNode = SpatialNode> {
   readonly node: T;
   readonly screenX: number;
@@ -28,6 +46,7 @@ export function projectTopology<T extends SpatialNode>(
   nodes: readonly T[],
   viewport: ViewportSize,
   rotation: OrbitRotation,
+  view: ProjectionView = {},
 ): Array<ProjectedNode<T>> {
   const cosY = Math.cos(rotation.yaw);
   const sinY = Math.sin(rotation.yaw);
@@ -36,7 +55,9 @@ export function projectTopology<T extends SpatialNode>(
 
   // Dynamically scale the 3D scene so the full labyrinth breathes from phones to 4K monitors.
   const fitRatio = Math.min(viewport.width / 500, viewport.height / 320);
-  const spread = Math.max(0.68, Math.min(1.85, fitRatio));
+  const spread = Math.max(0.68, Math.min(1.85, fitRatio)) * (view.zoom ?? 1);
+  const originX = viewport.width * (view.centerX ?? 0.5);
+  const originY = viewport.height * (view.centerY ?? 0.52);
   const fov = 560 * spread;
   const cameraZ = 220 * spread;
 
@@ -51,8 +72,8 @@ export function projectTopology<T extends SpatialNode>(
     const scale = fov / (fov + z2 + cameraZ);
     return {
       node,
-      screenX: viewport.width * 0.5 + x1 * scale,
-      screenY: viewport.height * 0.52 + y2 * scale,
+      screenX: originX + (view.portrait ? -y2 : x1) * scale,
+      screenY: originY + (view.portrait ? x1 : y2) * scale,
       screenRadius: node.radius * Math.sqrt(spread) * scale,
       depth: z2,
     };

@@ -1157,6 +1157,47 @@ export function createCardPbrMaps(
   };
 }
 
+let sharedLogo: HTMLImageElement | null = null;
+
+/** One decoded logo for every card face and thumbnail, so a card is not redrawn per logo load. */
+function getSharedLogo(): HTMLImageElement | null {
+  if (typeof Image === 'undefined') {
+    return null;
+  }
+  if (!sharedLogo) {
+    sharedLogo = new Image();
+    sharedLogo.src = '/logos/k-node.svg';
+  }
+  return sharedLogo;
+}
+
+/**
+ * Redraws a face only when something it was drawn without turns up: the logo, or a web font.
+ * A face made after both have loaded is drawn exactly once, so dealing a pack uploads each
+ * texture a single time. Returns the unsubscribe.
+ */
+function redrawWhenAssetsArrive(logo: HTMLImageElement | null, redraw: () => void): () => void {
+  const stops: (() => void)[] = [];
+  if (logo && !logo.complete) {
+    logo.addEventListener('load', redraw, { once: true });
+    stops.push(() => {
+      logo.removeEventListener('load', redraw);
+    });
+  }
+  const fonts = typeof document === 'undefined' ? undefined : document.fonts;
+  if (fonts && typeof fonts.addEventListener === 'function') {
+    fonts.addEventListener('loadingdone', redraw);
+    stops.push(() => {
+      fonts.removeEventListener('loadingdone', redraw);
+    });
+  }
+  return () => {
+    for (const stop of stops) {
+      stop();
+    }
+  };
+}
+
 export interface SharedCardBack {
   readonly texture: CanvasTexture;
   dispose(): void;
@@ -1175,7 +1216,7 @@ export function createSharedCardBack(compact = false): SharedCardBack {
   texture.magFilter = LinearFilter;
   texture.anisotropy = compact ? 4 : 8;
 
-  let logo: HTMLImageElement | null = null;
+  const logo = getSharedLogo();
   function redrawBack(): void {
     const bCtx = backCanvas.getContext('2d');
     if (bCtx) {
@@ -1186,19 +1227,12 @@ export function createSharedCardBack(compact = false): SharedCardBack {
   }
 
   redrawBack();
-
-  if (typeof Image !== 'undefined') {
-    logo = new Image();
-    logo.addEventListener('load', redrawBack);
-    logo.src = '/logos/k-node.svg';
-  }
-  if (typeof document !== 'undefined' && document.fonts?.ready) {
-    void document.fonts.ready.then(redrawBack);
-  }
+  const stopWatchingAssets = redrawWhenAssetsArrive(logo, redrawBack);
 
   return {
     texture,
     dispose(): void {
+      stopWatchingAssets();
       texture.dispose();
     },
   };
@@ -1227,7 +1261,7 @@ export function createCardTextures(
   const ownedBack = ownsBack ? createSharedCardBack(compact) : null;
   const back = options.sharedBack ?? ownedBack!.texture;
 
-  let logo: HTMLImageElement | null = null;
+  const logo = getSharedLogo();
   let hoveredMove = -1;
   let activeMove = -1;
 
@@ -1254,15 +1288,7 @@ export function createCardTextures(
   }
 
   redrawFront();
-
-  if (typeof Image !== 'undefined') {
-    logo = new Image();
-    logo.addEventListener('load', redrawFront);
-    logo.src = '/logos/k-node.svg';
-  }
-  if (typeof document !== 'undefined' && document.fonts?.ready) {
-    void document.fonts.ready.then(redrawFront);
-  }
+  const stopWatchingAssets = redrawWhenAssetsArrive(logo, redrawFront);
 
   return {
     front,
@@ -1270,22 +1296,11 @@ export function createCardTextures(
     setMoveState,
     redraw,
     dispose(): void {
+      stopWatchingAssets();
       front.dispose();
       ownedBack?.dispose();
     },
   };
-}
-
-let sharedThumbLogo: HTMLImageElement | null = null;
-function getThumbLogo(): HTMLImageElement | null {
-  if (typeof Image === 'undefined') {
-    return null;
-  }
-  if (!sharedThumbLogo) {
-    sharedThumbLogo = new Image();
-    sharedThumbLogo.src = '/logos/k-node.svg';
-  }
-  return sharedThumbLogo;
 }
 
 /**
@@ -1318,7 +1333,7 @@ export function renderCardThumbnailDataUrl(
   }
 
   ctx.setTransform(scale, 0, 0, scale, 0, 0);
-  drawFront(ctx, card, 0, collectionTotal, getThumbLogo(), -1, -1);
+  drawFront(ctx, card, 0, collectionTotal, getSharedLogo(), -1, -1);
 
   if (artCanvas && artCanvas.width > 0 && artCanvas.height > 0) {
     ctx.save();

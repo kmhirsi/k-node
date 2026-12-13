@@ -9,14 +9,12 @@ function surfaceResolution(): number {
   return coarse || window.innerWidth < 768 ? 1.0 : 1.5;
 }
 
-export const MONO = '"JetBrains Mono", ui-monospace, monospace';
-export const SANS = '"Space Grotesk", ui-sans-serif, system-ui, sans-serif';
-
 export type PointerKind = 'move' | 'click' | 'leave';
 
 /**
- * A demo that draws itself onto a canvas. The canvas is used as a texture on the 3D card
- * (or displayed directly in the no-WebGL fallback). Coordinates are in logical DEMO_W x DEMO_H px.
+ * The art of a Project Card: a scene that draws itself onto a canvas. The canvas is used as a
+ * texture on the 3D card (or displayed directly in the no-WebGL fallback). Coordinates are in
+ * logical DEMO_W x DEMO_H px.
  */
 export interface DemoSurface {
   readonly canvas: HTMLCanvasElement;
@@ -26,13 +24,16 @@ export interface DemoSurface {
   dispose(): void;
 }
 
-export type DemoFactory = () => DemoSurface;
+/**
+ * Makes the art of one card. `resolution` is canvas pixels per scene pixel; left out, it is the one
+ * that suits the device. The booster wrapper asks for more, to print a scene large.
+ */
+export type DemoFactory = (resolution?: number) => DemoSurface;
 
-export function createSurfaceCanvas(): {
+export function createSurfaceCanvas(resolution = surfaceResolution()): {
   canvas: HTMLCanvasElement;
   ctx: CanvasRenderingContext2D | null;
 } {
-  const resolution = surfaceResolution();
   const canvas = document.createElement('canvas');
   canvas.width = Math.round(DEMO_W * resolution);
   canvas.height = Math.round(DEMO_H * resolution);
@@ -44,29 +45,4 @@ export function createSurfaceCanvas(): {
   }
   ctx?.scale(resolution, resolution);
   return { canvas, ctx };
-}
-
-export function roundRect(
-  ctx: CanvasRenderingContext2D,
-  x: number,
-  y: number,
-  w: number,
-  h: number,
-  r: number,
-): void {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
-export function inRect(
-  px: number,
-  py: number,
-  rect: { x: number; y: number; w: number; h: number },
-): boolean {
-  return px >= rect.x && px <= rect.x + rect.w && py >= rect.y && py <= rect.y + rect.h;
 }
