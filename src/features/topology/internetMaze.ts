@@ -2,7 +2,10 @@ import type { ServiceIconId } from '../../components/logos';
 import type { TopologyEdge, TopologyNode } from '../../data/site';
 import type { SpatialNode } from './projection';
 
-type MazeNodeKind = 'you' | 'cloud' | 'core' | 'app';
+type MazeNodeKind = 'you' | 'cloud' | 'core' | 'app' | 'deck';
+
+/** Id of the Project Deck leaf: the booster section of this page, served by the core like an app. */
+const DECK_NODE_ID = 'deck';
 
 export interface VisitorOrigin {
   readonly code: string;
@@ -224,6 +227,23 @@ export function buildInternetMaze(
     statusNote: 'Click to re-navigate maze',
   });
 
+  // The Project Deck is not a separate host: it is the booster section further down this page.
+  // It hangs off the core like the public apps so the route can visibly end in the deck.
+  nodes.push({
+    id: DECK_NODE_ID,
+    kind: 'deck',
+    label: 'project deck',
+    x: 138,
+    y: 88,
+    z: 44,
+    radius: 15,
+    badge: 'PROJECT DECK',
+    title: 'Project Deck — sealed boosters, served from this page',
+    description:
+      'Sixteen project cards with live demos, dealt four to a pack. Rip one open in the next section and the pulls are logged here.',
+    statusNote: 'Scroll to open a pack',
+  });
+
   // Populate dense 3D internet labyrinth with organic routing corridors and pockets.
   for (let i = 0; i < cloudCount; i += 1) {
     let px = 0;
@@ -314,9 +334,13 @@ export function buildInternetMaze(
   for (const [a, b] of publicEdges) {
     addEdge(a, b, true);
   }
+  const coreNode = nodes.find((n) => n.kind === 'core');
+  if (coreNode) {
+    addEdge(coreNode.id, DECK_NODE_ID, true);
+  }
 
   // Local spatial peering within the internet cloud (no long direct chords from `you` to `core`).
-  const meshNodes = nodes.filter((n) => n.kind !== 'app');
+  const meshNodes = nodes.filter((n) => n.kind !== 'app' && n.kind !== 'deck');
   for (const n of meshNodes) {
     const candidates: Array<{ id: string; d: number }> = [];
     for (const m of meshNodes) {
@@ -413,7 +437,8 @@ export function solveMazeRoute(
   }
 
   const targetNode = maze.byId.get(targetId);
-  const appendApp = targetNode?.kind === 'app' ? targetNode.id : null;
+  const appendApp =
+    targetNode?.kind === 'app' || targetNode?.kind === 'deck' ? targetNode.id : null;
 
   if (!prev.has('core')) {
     if (disabledHops.size > 0) {

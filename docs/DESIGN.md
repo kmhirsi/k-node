@@ -9,7 +9,7 @@ Near-neutral matte carbon hardware surfaces keep official third-party brand logo
 | Token             | Hex / Value                | Usage                                                                |
 | ----------------- | -------------------------- | -------------------------------------------------------------------- |
 | `--bg`            | `#0a0c0d`                  | Primary matte carbon page canvas                                     |
-| `--surface`       | `#111517`                  | Structural containers (3D topology frame, project cards, demo wells) |
+| `--surface`       | `#111517`                  | Inset wells only (demo wells, fallback tiles); never a section frame |
 | `--surface-2`     | `#181e21`                  | Elevated hover surfaces and subtle tonal shifts                      |
 | `--line`          | `#232c30`                  | 1px architectural hairline borders and section dividers              |
 | `--ink`           | `#f1f4f5`                  | Primary headings and high-emphasis text                              |
@@ -21,8 +21,8 @@ Near-neutral matte carbon hardware surfaces keep official third-party brand logo
 
 ### Strict Palette Discipline
 
-- **Single accent rule:** Never introduce multi-color neon rainbows (no fuchsia/purple/indigo/sky ambient gradients or mismatched per-card rainbow borders).
-- **No radial glow blobs:** Keep the canvas matte `#0a0c0d` with a faint `40px` hairline architectural grid (`rgba(255, 255, 255, 0.024)`).
+- **Single accent rule:** Never introduce multi-color neon rainbows (no fuchsia/purple/indigo/sky ambient gradients or mismatched per-card rainbow borders). The page chrome uses Electric Teal only; gold (`#f5c84c`) is allowed solely to mark the Ultra Rare tier. Card faces keep their own type colour, the chrome around them does not repeat it.
+- **No radial glow blobs, no uniform grid:** The canvas is matte `#0a0c0d` with sparse registration crosses on a `120px` tile (`.carbon-canvas`) and a fixed film-grain layer at 5% opacity. A wall-to-wall line grid reads as a template; the crosses read as a drawing sheet.
 - **Official brand assets:** Always fetch and use real official SVG/PNG logos in `public/logos/` rendered directly on the dark surface (no boxy pill badges wrapping organization logos).
 
 ## 2. Brand Mark — K2.4 (Single Live LED)
@@ -43,19 +43,39 @@ Bundled locally via `@fontsource` (zero external font CDN dependency):
 ## 4. Layout & Anti-AI Structural Rules
 
 1. **Flush hairline navigation:** Full-width sticky `1px` bottom-bordered top bar (`bg-[#0a0c0d]/92`)—never a floating `rounded-full` glass pill navbar.
-2. **Fluid 4K scaling:** Wide dynamic container (`max-w-[min(94vw,2200px)]`) with responsive viewport scaling for the 3D Node Topology and interactive demos so large/4K monitors feel intentional rather than cramped.
-3. **Sharp restrained geometry:** Use `4px–6px` structural radii (`rounded`, `rounded-md`) instead of bubbly `rounded-2xl`/`rounded-3xl` cards and heavy drop shadows.
-4. **Borderless editorial CV layout:** Partition Experience, Education, and Skills with crisp `1px` `--line` horizontal/vertical rules and clean typographic hierarchy rather than wrapping every item in identical rounded boxes.
-5. **No redundant actions:** Each action has one clear home—social/contact links live in the sticky top bar; the 3D Booster Pack itself is the sole trigger to open (`Reseal Pack` appears only after opening); the 3D Topology relies on direct drag/hover/click with no redundant chip rows or pulse buttons.
-6. **Three focused segments:** `01 Corner` (identity + 3D `k-node` topology), `02 Projects` (titled **"My Projects"**: a real Three.js booster pack that is torn open, then a flickable collector-card deck), and `03 Background` (NDA-safe, PII-sanitized CV).
+2. **One page measure:** The header, every section and the hero overlays align to `.shell` (`max-width: min(94%, 2200px)` plus the `--gutter` padding), so large/4K monitors feel intentional rather than cramped. The 3D scenes bleed past it; text never does.
+3. **Nothing in a box:** No widget frames, glass panels (`backdrop-blur`), drop shadows or pill badges. Content sits on the page canvas and is partitioned by `1px` `--line` rules. The only radii are `3px–4px` on card-shaped things (binder slots, thumbnails).
+4. **Text controls, one filled action:** Controls are mono text on a hairline underline (`.text-btn`). At most one filled control per view, a square-cornered solid teal button for the primary action ("Open pack #2", "Request Full CV").
+5. **Borderless editorial CV layout:** Partition Experience, Education, and Skills with crisp `1px` `--line` horizontal/vertical rules and clean typographic hierarchy rather than wrapping every item in identical rounded boxes.
+6. **No redundant actions:** Each action has one clear home—social/contact links live in the sticky top bar; the 3D Booster Pack itself is the trigger to open (`New booster` appears only after opening); the Node Topology relies on direct drag/hover/click plus two text controls (`Retrace`, `origin`), with no chip rows or pulse buttons.
+7. **Three focused segments:** `01 Corner` (identity + 3D `k-node` topology), `02 Projects` (titled **"My Projects"**: a real Three.js booster pack that is torn open, then a flickable collector-card deck), and `03 Background` (NDA-safe, PII-sanitized CV).
 
-## 5. Projects Section — Three.js Booster Pack & Card Deck
+## 5. Node Vocabulary — One Motif Across the Page
+
+The K2.4 mark (hollow white ring nodes joined by straight links, exactly one solid teal live node) is the page's drawing language. Reuse it instead of inventing new decoration:
+
+- **`.ring-node`:** 9px hollow ring; `data-state="live"` is solid teal, `data-state="dim"` is a grey ring. One live node per group.
+- **Route line map (`.trace`):** the hero's route readout. A horizontal line of hops across the top of the hero at `≥1024px`, a traceroute-style list on phones. The same component shows the pack in hand under the deck (collected cards lit, the card in hand as the live node).
+- **Scroll rail (`.rail`):** fixed hairline in the left gutter at `≥1024px`; one ring per section, a live dot at the scroll position.
+- **CV timeline (`.cv-row`):** one ring per role on a single hairline, dates on the far side; the current role is the live node.
+- **New pull:** a solid teal dot on the binder slot, never a "NEW" pill.
+
+## 6. Hero — Identity Over the Node Topology
+
+- The topology canvas is full-bleed behind the hero at `≥1024px` (no frame, toolbar or pills) and a `460px` band below the intro on smaller screens. Identity block bottom-left, route line map across the top, node caption bottom-right.
+- Canvas style: depth-banded hairline mesh, teal route, hops as numbered hollow rings, `k-node.ch` as a teal ring with a sweeping arc, the visitor as a white ring, the Project Deck as two stacked card outlines. No glow blobs.
+- The scene sways gently instead of spinning. Phones use a portrait framing (the scene turned a quarter turn) so the route runs from the visitor at the top down to `k-node.ch` and the deck.
+- Honest labels: transit hops are simulated, only the edge round trip is measured, and the readout says so.
+
+## 7. Projects Section — Three.js Booster Pack & Card Deck
 
 - **Pack:** procedural Three.js model (`src/features/booster/packGeometry.ts`, `packTextures.ts`, `packScene3d.ts`), no external assets. Pillow-shaped foil pouch with crimped top/bottom fins, `MeshPhysicalMaterial` (metalness/roughness/normal maps, clearcoat, iridescence), procedural studio environment map, K2.4 emblem on the front. It sits directly on the page canvas, never inside a boxed frame.
 - **Tear:** drag across the top seal (or click "Rip open pack"). The tear front sweeps along the seam, the strip curls and peels per-vertex, sparks fly, the cards rise out of the pouch, then hand off to the DOM deck. A partial drag springs back.
 - **Fallback:** if WebGL is unavailable the pack degrades to a static card and still opens.
 - **Deck:** the cards are the same Three.js meshes that sit in the pouch, rise out of it, and grow into the deck (one 63:88 card format everywhere, `deckLayout.ts`). Faces are canvas textures (`cardTextures.ts`); front = title, summary, stack and a live-demo art window, back = build notes. The live demos are canvas surfaces (`src/features/demos/surface.ts`) drawn as a texture on a plane that is a child of each card mesh, so they tilt, flip and move with the card; pointer input is ray-cast onto that plane and forwarded to the demo. No DOM overlays on the cards. Stack mode: drag/flick the top card, click it to flip, click a card behind to bring it forward, arrow keys, Prev/Next. Spread mode lays all cards out in a row. A pointer-following light gives the clearcoat glint.
-- **Single accent:** Electric Teal only; no per-card rainbow colours.
+- **Chrome:** a three-part spread at `≥1280px`: card write-up on the left, pack/deck in the middle, Collection Binder on the right, all unboxed. Below `1280px` the binder is a strip above the stage (16 across, 8×2 on phones) and the write-up follows the deck. The binder steps aside in Spread mode on wide screens.
+- **Collection Binder:** hairline slots numbered `01–16` with a rarity pip; discovered slots show the card thumbnail, a teal dot for a new pull, `×N` for duplicates. The count is set large (`04 / 16`); the top rule doubles as the progress line.
+- **Rarity and type:** rarity is a pip plus text (Common grey, Rare teal, Ultra Rare gold). Card type is plain muted text, never a coloured pill.
 
 ### Credits
 
