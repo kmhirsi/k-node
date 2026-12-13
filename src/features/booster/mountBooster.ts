@@ -168,8 +168,8 @@ export function mountBooster(
           </div>
           <div class="flex flex-wrap items-baseline justify-center gap-x-3 gap-y-1 font-mono text-xs text-[#85939a] text-center px-2">
             <span data-pack-number class="text-[#f1f4f5]">Pack #1</span>
-            <span class="hidden sm:inline">Drag across the seal to tear it,</span>
-            <span class="sm:hidden">Swipe the seal,</span>
+            <span class="hidden sm:inline">Drag across the top seal to tear it, drag the pack to turn it,</span>
+            <span class="sm:hidden">Swipe the top seal,</span>
             <button type="button" data-tear-zone class="pointer-events-auto text-btn !text-[#2dd4bf]">or rip it open</button>
           </div>
         </div>
@@ -859,10 +859,18 @@ export function mountBooster(
   }
 
   if (packCanvas) {
-    surfaces = createSurfacesFor(currentCards);
+    const firstCards = currentCards;
     pack3d = mountPackScene3d(packCanvas, {
-      cards: currentCards,
-      surfaces,
+      cards: firstCards,
+      // The scene builds itself over the first frames and asks for the demos when it reaches the
+      // cards. If another pack was dealt before that, these cards are never shown.
+      surfaces: () => {
+        if (currentCards !== firstCards) {
+          return [];
+        }
+        surfaces = createSurfacesFor(firstCards);
+        return surfaces;
+      },
       collectionTotal: catalogTotal,
       onTearProgress: (progress) => {
         if (tearMeter) {
@@ -882,7 +890,6 @@ export function mountBooster(
     });
     if (!pack3d) {
       packCanvas.classList.add('hidden');
-      disposeSurfaces();
     }
   }
 

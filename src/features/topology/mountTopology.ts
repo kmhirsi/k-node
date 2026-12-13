@@ -1432,7 +1432,9 @@ export function mountTopology(
           syncLoop();
         }
       },
-      { rootMargin: '120px 0px' },
+      // Negative margin: a sliver of the hero left under the nav is not worth a redraw every frame
+      // while the visitor is working in the section below.
+      { rootMargin: '-96px 0px' },
     );
     visibilityObserver.observe(container);
   }
